@@ -2,6 +2,10 @@
   <img src="./assets/eispatch-logo.svg" alt="EISPATCH Forward E logo" width="64" height="64" />
 </p>
 
+<p align="center">
+  <img src="./assets/eispatch-launch.webp" alt="EISPATCH — Better prompts. More control. Less complexity. By FrameWire.io." width="960" />
+</p>
+
 <h1 align="center">EISPATCH</h1>
 
 <p align="center">
