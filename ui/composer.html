@@ -1011,6 +1011,7 @@
         <input id="prompt-input" type="text" value="Create a calculator." aria-label="Original prompt" placeholder="Describe what you want to build..." />
         <button id="reanalyze-btn" type="button" class="sm ghost" data-tip-control="analyze">Analyze</button>
         <button id="breakdown-btn" type="button" class="sm ghost" data-tip-control="breakdown">Break Down</button>
+        <button id="clear-workspace-btn" type="button" class="sm ghost" data-tip-control="clearWorkspace">Clear</button>
       </div>
 
       <div class="top-right">
@@ -1175,6 +1176,7 @@
         promptInput: document.getElementById('prompt-input'),
         reanalyzeBtn: document.getElementById('reanalyze-btn'),
         breakdownBtn: document.getElementById('breakdown-btn'),
+        clearWorkspaceBtn: document.getElementById('clear-workspace-btn'),
         addTaskBtn: document.getElementById('add-task-btn'),
         activeTaskBanner: document.getElementById('active-task-banner'),
         toggleLeftBtn: document.getElementById('toggle-left-btn'),
@@ -1263,6 +1265,11 @@
           title: 'Break Down Prompt',
           body: 'Optionally split a complex prompt into editable task sections so each task can have its own capabilities and instructions.',
           bodyNe: 'जटिल प्रम्प्टलाई सम्पादन गर्न मिल्ने कार्य खण्डहरूमा विभाजन गर्नुहोस् र प्रत्येक कार्यका लागि छुट्टाछुट्टै क्षमता तोक्नुहोस्।',
+        },
+        clearWorkspace: {
+          title: 'Clear Workspace',
+          body: 'Empty the prompt, remove all tasks and selected graph nodes, and reset the final prompt editor.',
+          bodyNe: 'प्रम्प्ट, कार्य खण्डहरू, चयन गरिएका क्षमताहरू र अन्तिम प्रम्प्ट खाली गर्नुहोस्।',
         },
         addTask: {
           title: 'Add Task Section',
@@ -2792,6 +2799,29 @@
 
       el.breakdownBtn.addEventListener('click', () => {
         triggerPromptBreakdown();
+      });
+
+      el.clearWorkspaceBtn.addEventListener('click', () => {
+        hideTooltip();
+        el.promptInput.value = '';
+        state.tasks = [];
+        state.activeTaskId = null;
+        state.nodePositions.clear();
+        state.dispatched = false;
+        if (state.payload?.graph?.nodes) {
+          for (const node of state.payload.graph.nodes) {
+            if (node.type === 'capability') node.selected = false;
+          }
+        }
+        setManualDirty(false);
+        invalidateApproval('workspace cleared');
+        syncTaskControlsUI();
+        renderDropdowns();
+        renderGraph({ autoLayout: true });
+        el.previewBox.value = '';
+        el.controlSummary.textContent = '0 selected · 0 MCP · 0 advisory';
+        setStatus('Workspace cleared. Enter a prompt or select capabilities to start fresh.');
+        el.promptInput.focus();
       });
 
       el.addTaskBtn.addEventListener('click', () => {
