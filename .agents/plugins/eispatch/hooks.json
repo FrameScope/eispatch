@@ -1,0 +1,12 @@
+{
+  "eispatch-pre-invocation": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ../../../adapters/antigravity/hooks/pre-invocation.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

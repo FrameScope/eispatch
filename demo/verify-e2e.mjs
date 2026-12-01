@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+/**
+ * End-to-End Verification Suite for DISPATCH — Antigravity V1.0.
+ *
+ * Verifies:
+ *   1. PreInvocation hook capture & recursion prevention for English and Nepali prompts
+ *   2. Self-capability exclusion (dispatch / dispatch_dispatch-composer never discovered)
+ *   3. Multilingual recommendation relevance & non-redundancy (English + Nepali)
+ *   4. Editable final compiled prompt, manual-edit preservation, and overwrite confirmation UI
+ *   5. Live MCP Apps stdio server protocol (`initialize`, `tools/list`, `resources/read`,
+ *      `dispatch_compose`, `dispatch_compile`) and SEP-1865 `ui/message` payload shape
+ */
+
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+import { compileDispatchPlan } from '../core/compiler.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+
+const ENGLISH_PROMPT = 'Create a calculator.';
+const NEPALI_PROMPT = 'क्याल्कुलेटर बनाउनुहोस्।';
+
+function verifyPreInvocationHook() {
+  console.log('\n=== [STEP 1] PreInvocation Hook & Recursion Prevention (EN + NE) ===');
+  const hookPath = path.join(ROOT, 'adapters/antigravity/hooks/pre-invocation.mjs');
+
+  for (const [lang, prompt] of [['EN', ENGLISH_PROMPT], ['NE', NEPALI_PROMPT]]) {
+    const hookInput = {
+      conversationId: process.env.ANTIGRAVITY_CONVERSATION_ID || 'test-conv-id',
+      workspacePaths: [process.cwd()],
+      modelName: 'auto',
+      lastUserInput: `/dispatch ${prompt}`,
+      invocationNum: 1,
+      hookEventName: 'PreInvocation',
+      cwd: process.cwd(),
+    };
+
+    const res = spawnSync(process.execPath, [hookPath], {
+      input: JSON.stringify(hookInput),
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, `${lang} hook exited with ${res.status}: ${res.stderr}`);
+    const out = JSON.parse(res.stdout.trim());
+    assert.ok(Array.isArray(out.injectSteps) && out.injectSteps.length === 1);
+    const sysMsg = out.injectSteps[0].systemMessage.systemMessage;
+    assert.ok(sysMsg.includes('dispatch_compose'));
+    assert.ok(sysMsg.includes(prompt), `Hook must preserve ${lang} prompt verbatim`);
+    console.log(`PASS: [${lang}] PreInvocation captured "/dispatch ${prompt}"`);
+
+    // Recursion prevention for compiled v1.0 prompt
+    const compiledInput = {
+      ...hookInput,
+      lastUserInput: `<!-- DISPATCH_COMPILED_PROMPT v1.0 -->\n## Objective\n${prompt}`,
+    };
+    const res2 = spawnSync(process.execPath, [hookPath], {
+      input: JSON.stringify(compiledInput),
+      encoding: 'utf8',
+    });
+    assert.equal(res2.status, 0);
+    const out2 = JSON.parse(res2.stdout.trim());
+    assert.equal(out2.injectSteps, undefined, `[${lang}] Compiled prompt must bypass hook`);
+    console.log(`PASS: [${lang}] Recursion prevention verified`);
+  }
+}
+
+function verifyCompilerManualOverride() {
+  console.log('\n=== [STEP 2] Compiler Manual Final-Prompt Preservation ===');
+  const customFinal = '<!-- DISPATCH_COMPILED_PROMPT v1.0 -->\nExact user-edited prompt for calculator.';
+  const res = compileDispatchPlan({
+    prompt: ENGLISH_PROMPT,
+    selectedNodes: [],
+    manualFinalPrompt: customFinal,
+    host: 'antigravity',
+  });
+  assert.equal(res.compiledPrompt, customFinal, 'Compiler must preserve manualFinalPrompt verbatim');
+  assert.equal(res.manifest.manuallyEdited, true);
+  console.log('PASS: Compiler preserves exact user-edited final prompt text verbatim');
+}
+
+async function verifyMcpServerFlow() {
+  console.log('\n=== [STEPS 3-6] Live MCP Apps Stdio Server (EN + NE, Self-Exclusion, UI V1.0) ===');
+  const serverPath = path.join(ROOT, 'adapters/antigravity/mcp-server.mjs');
+  const child = spawn(process.execPath, [serverPath], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  const rl = readline.createInterface({ input: child.stdout });
+  const pending = new Map();
+  let nextId = 1;
+
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const msg = JSON.parse(trimmed);
+    if (msg.id && pending.has(msg.id)) {
+      pending.get(msg.id)(msg);
+      pending.delete(msg.id);
+    }
+  });
+
+  const callRpc = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => reject(new Error(`RPC timeout for ${method}`)), 5000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        if (msg.error) reject(new Error(`${method}: ${msg.error.message}`));
+        else resolve(msg.result);
+      });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+
+  try {
+    const init = await callRpc('initialize', { protocolVersion: '2025-03-26' });
+    assert.equal(init.serverInfo.name, 'dispatch-antigravity-poc');
+    console.log(`PASS: MCP initialize (${init.serverInfo.name})`);
+
+    const toolsList = await callRpc('tools/list');
+    const composeTool = toolsList.tools.find((t) => t.name === 'dispatch_compose');
+    assert.equal(composeTool._meta.ui.resourceUri, 'ui://dispatch/composer.html');
+    assert.equal(composeTool._meta['com.google.antigravity/ui'].entrypoints[0].type, 'aux_pane');
+    console.log('PASS: tools/list advertises SEP-1865 resourceUri + Antigravity aux_pane entrypoint');
+
+    // Verify V1.0 UI HTML features
+    const uiRes = await callRpc('resources/read', { uri: 'ui://dispatch/composer.html' });
+    assert.equal(uiRes.contents[0].mimeType, 'text/html;profile=mcp-app');
+    const html = uiRes.contents[0].text;
+    assert.ok(html.includes('<textarea') && html.includes('id="preview-box"'), 'Final compiled prompt must be an editable textarea');
+    assert.ok(html.includes('overwrite-banner') && html.includes('confirm-overwrite-btn') && html.includes('keep-manual-btn'), 'UI must require confirmation before overwriting manual edits');
+    assert.ok(html.includes('id="approve-btn"') && html.includes('id="edit-btn"') && html.includes('id="dispatch-btn"'), 'UI must provide separate Approve, Edit, and Dispatch controls');
+    assert.ok(html.includes('invalidateApproval(') && html.includes('const exactApprovedText = state.approvedText'), 'UI must invalidate approval on edits and dispatch exact approvedText');
+    assert.ok(html.includes('Confirm Send Original'), 'Send Original Prompt must require explicit user confirmation');
+    assert.ok(html.includes('Search MCPs...') && html.includes('Search Skills...') && html.includes('Search Plugins...') && html.includes('Search Subagents...'), 'UI must include 4 searchable multi-select dropdowns');
+    assert.ok(html.includes('Send Original Prompt') && html.includes('Cancel'), 'UI must retain Send Original Prompt and Cancel controls');
+    console.log(`PASS: ui://dispatch/composer.html (${html.length} bytes) verified for V1.0 Approve/Edit/Dispatch + invalidation + overwrite guard`);
+
+    // Verify both English and Nepali prompts
+    for (const [lang, prompt] of [['EN', ENGLISH_PROMPT], ['NE', NEPALI_PROMPT]]) {
+      const composeResult = await callRpc('tools/call', {
+        name: 'dispatch_compose',
+        arguments: { prompt, workspacePath: process.cwd() },
+      });
+      const sc = composeResult.structuredContent;
+      assert.equal(sc.prompt, prompt);
+
+      const capNodes = sc.graph.nodes.filter((n) => n.type === 'capability');
+      const hasSelf = capNodes.some((n) => /^dispatch/i.test(n.label));
+      assert.equal(hasSelf, false, `[${lang}] DISPATCH must exclude its own capabilities from discovery`);
+
+      const recommended = capNodes.filter((n) => n.selected);
+      assert.ok(recommended.length >= 2, `[${lang}] Expected relevant recommendations`);
+      assert.ok(recommended.every((n) => n.recommended === true));
+      assert.ok(
+        recommended.some((n) => n.label === 'generative_ui' || n.label === 'browser'),
+        `[${lang}] Expected UI/browser capabilities for calculator prompt`
+      );
+      assert.equal(
+        recommended.some((n) => n.label === 'reverse-engineer-anything'),
+        false,
+        `[${lang}] Must not recommend unrelated reverse-engineer-anything`
+      );
+
+      const hasDuplicateBrowser =
+        recommended.some((n) => n.kind === 'subagent' && n.label === 'browser') &&
+        recommended.some((n) => n.kind === 'skill' && n.label.includes('browser'));
+      assert.equal(hasDuplicateBrowser, false, `[${lang}] Must not emit redundant browser recommendations`);
+
+      console.log(
+        `PASS: [${lang}] Discovery excluded self (excludedSelfCount=${sc.telemetry.excludedSelfCount}); recommended: ${recommended
+          .map((n) => `${n.kind}:${n.label}`)
+          .join(', ')}`
+      );
+    }
+
+    // Compile check
+    const compileResult = await callRpc('tools/call', {
+      name: 'dispatch_compile',
+      arguments: {
+        prompt: NEPALI_PROMPT,
+        selectedNodes: [
+          {
+            capabilityId: 'skill:generative_ui',
+            kind: 'skill',
+            label: 'generative_ui',
+            enforceable: false,
+            instruction: 'नेपाली र अंग्रेजी दुवै प्रयोगकर्ताका लागि सफा क्याल्कुलेटर UI बनाउनुहोस्।',
+          },
+        ],
+      },
+    });
+    const compiled = compileResult.structuredContent;
+    assert.ok(compiled.compiledPrompt.includes('<!-- DISPATCH_COMPILED_PROMPT v1.0 -->'));
+    assert.ok(compiled.compiledPrompt.includes(NEPALI_PROMPT));
+    console.log('PASS: dispatch_compile preserves Nepali objective and instructions verbatim');
+  } finally {
+    child.kill();
+    rl.close();
+  }
+}
+
+async function main() {
+  verifyPreInvocationHook();
+  verifyCompilerManualOverride();
+  await verifyMcpServerFlow();
+  console.log('\nALL DISPATCH ANTIGRAVITY V1.0 CHECKS PASSED.');
+}
+
+main().catch((err) => {
+  console.error('VERIFICATION FAILED:', err);
+  process.exit(1);
+});

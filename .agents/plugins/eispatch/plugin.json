@@ -1,0 +1,12 @@
+{
+  "name": "eispatch",
+  "displayName": "EISPATCH Visual Prompt Composer",
+  "version": "1.0.0",
+  "description": "Easy Dispatch: visual prompt composer that discovers installed Antigravity capabilities, renders an interactive node graph, and dispatches user-approved prompts into the active session.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/eispatch Create a calculator.",
+    "/eispatch Build a responsive pricing page with accessibility checks.",
+    "/eispatch Audit this repository's dependencies and test coverage."
+  ]
+}

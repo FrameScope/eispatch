@@ -1,0 +1,142 @@
+<p align="center">
+  <img src="./assets/eispatch-logo.svg" alt="EISPATCH Forward E logo" width="64" height="64" />
+</p>
+
+<h1 align="center">EISPATCH</h1>
+
+<p align="center">
+  <strong>Easy Dispatch — Visual Prompt Composer for Agentic Coding Hosts</strong>
+</p>
+
+<p align="center">
+  Discover installed MCPs, skills, plugins, and subagents · Compose an editable capability graph · Approve and dispatch into your active session
+</p>
+
+---
+
+## Overview
+
+**EISPATCH** is a lightweight, zero-dependency visual prompt orchestration layer that sits in front of your existing coding agent. Instead of guessing which installed skills, MCP servers, plugins, or subagents your agent will pick up, EISPATCH lets you inspect, edit, approve, and dispatch a tailored prompt directly into your active session—reusing your existing authentication, models, and permissions with **no extra AI subscriptions**.
+
+### Key Features
+
+- **Interactive Visual Canvas:** Pan, zoom, drag nodes, auto-align, and fit-to-view with live-anchored Bezier connectors and resizable, collapsible panels.
+- **Grounded Capability Discovery:** Automatically discovers installed MCP servers, skills (`SKILL.md`), plugins, and subagents from your host environment and enriches tooltips from real metadata and tool schemas (never fabricated).
+- **Searchable, Optional Selectors:** Filter across **MCP Servers**, **Skills**, **Plugins**, and **Bots / Subagents** with highlighted recommendations (`★`) and zero mandatory categories.
+- **Explicit `Edit · Approve · Dispatch` Safety Flow:**
+  - **Approve** locks the exact finalized prompt without executing.
+  - **Edit** unlocks the prompt and invalidates prior approval.
+  - **Dispatch** sends the exact approved text once into your active session (disabled until approved, automatically invalidated on any change).
+  - **Cancel** aborts cleanly; **Send Original Prompt** requires explicit two-step confirmation.
+- **Editable Final Prompt with Overwrite Guard:** Edit the compiled prompt directly; EISPATCH protects manual edits and asks for confirmation before any graph change overwrites them.
+- **Warm Adaptive Themes:** Follows system `prefers-color-scheme` automatically across warm dark (`#1B1B1B` / `#242424`) and warm light (`#F5F4F0` / `#EAE8E3`) surfaces with `#B98C72` accent.
+- **Zero Dependencies:** Pure Node.js ESM (`>= 20`) and a self-contained single-file HTML/CSS/JS UI.
+
+---
+
+## Verified Host Compatibility
+
+| Host | Status | Integration Mechanism |
+| :--- | :--- | :--- |
+| **Google Antigravity** | **Verified (v1.0.0)** | Workspace/Global Plugin + SEP-1865 MCP App (`aux_pane` & inline) + `PreInvocation` hook + `app.sendMessage()` same-session dispatch |
+
+> **Note:** The shared composer core (`core/` and `ui/composer.html`) is designed to be host-independent, but **only Google Antigravity** is currently implemented and verified in v1.0.0.
+
+---
+
+## Requirements
+
+- **Node.js `>= 20.0.0`**
+- **Google Antigravity** (for native in-session MCP App composition and dispatch)
+
+---
+
+## Installation (Google Antigravity)
+
+### Option A: Workspace-Isolated Installation (Recommended — No Global Config Changes)
+
+1. Clone or copy this repository into your desired folder (for example, `C:\EISPATCH` or `~/EISPATCH`).
+2. Open that folder as your workspace in **Antigravity**.
+3. Antigravity automatically discovers `.agents/plugins/eispatch/` on the next turn without modifying `~/.gemini/config/`.
+
+### Option B: Global User Installation
+
+Copy the `.agents/plugins/eispatch/` folder into your Antigravity global plugins directory (`~/.gemini/config/plugins/eispatch/`) and ensure `mcp_config.json` and `hooks.json` point to your cloned `adapters/antigravity/` scripts.
+
+---
+
+## Usage
+
+### Native Antigravity Composition
+
+In your Antigravity conversation, prefix any prompt with `/eispatch` (or `/dispatch`):
+
+```text
+/eispatch Create a calculator.
+```
+
+1. EISPATCH captures your prompt before task execution and opens the **EISPATCH Composer** UI.
+2. Search or toggle any installed **MCP Servers**, **Skills**, **Plugins**, or **Bots / Subagents**—hover or Tab-focus any item for a grounded contextual tooltip.
+3. Edit per-node instructions or edit the **Final Prompt** directly.
+4. Click **Approve** to lock the exact prompt, then click **Dispatch** to deliver it once into your active Antigravity session (with automatic recursion prevention).
+
+### Local Browser Preview (Standalone UI Inspection)
+
+```bash
+npm run preview
+# Open http://127.0.0.1:4177
+# Optional theme preview overrides:
+#   http://127.0.0.1:4177/#theme=dark
+#   http://127.0.0.1:4177/#theme=light
+```
+
+---
+
+## Supported Languages
+
+EISPATCH preserves prompts verbatim in any UTF-8 language and includes verified multilingual recommendation and tooltip support for:
+
+- **English** (e.g., `/eispatch Create a calculator.`)
+- **Nepali (Devanagari & Romanized)** (e.g., `/eispatch क्याल्कुलेटर बनाउनुहोस्।`)
+- **General Unicode prompts** (tokenized with Unicode property escapes `\p{L}\p{N}`)
+
+---
+
+## Verification
+
+Run the included end-to-end verification suite (tests `PreInvocation` hook capture, recursion prevention, self-exclusion, English & Nepali recommendations, manual final-prompt preservation, and the live MCP Apps stdio protocol):
+
+```bash
+node demo/verify-e2e.mjs
+```
+
+---
+
+## Removal / Uninstallation
+
+- **Workspace installation:** Delete `.agents/plugins/eispatch/` (or close/remove the cloned folder). No global Antigravity settings were modified.
+- **Global installation:** Remove `~/.gemini/config/plugins/eispatch/` or disable `eispatch` from Antigravity's **Customizations** page.
+
+---
+
+## Project Structure
+
+```text
+EISPATCH/
+├── .agents/plugins/eispatch/    # Portable Antigravity workspace plugin bundle
+├── adapters/antigravity/        # Antigravity discovery adapter, MCP Apps server, PreInvocation hook
+├── assets/eispatch-logo.svg     # Static monochromatic Forward E logo
+├── core/                        # Host-independent schema, discovery, recommender, graph, compiler
+├── demo/                        # E2E verification suite & local HTTP preview server
+├── ui/composer.html             # Self-contained interactive prompt canvas (SEP-1865 + preview)
+├── CHANGELOG.md
+├── LICENSE
+├── README.md
+└── package.json
+```
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE).

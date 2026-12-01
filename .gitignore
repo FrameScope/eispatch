@@ -1,0 +1,21 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+
+# Node & Logs
+node_modules/
+npm-debug.log*
+*.log
+
+# Local secrets, private evidence & temporary files
+.env
+.env.*
+*.local
+tmp/
+screenshots/
+*.png
+*.jpg
+*.jpeg

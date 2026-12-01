@@ -1,0 +1,11 @@
+{
+  "name": "dispatch",
+  "displayName": "DISPATCH Visual Prompt Composer",
+  "version": "0.1.0",
+  "description": "Visual prompt composer that discovers installed Antigravity capabilities, renders an editable node graph, and dispatches user-approved prompts into the active session.",
+  "suggestedPrompts": [
+    "/dispatch Create a calculator.",
+    "/dispatch Build a responsive pricing page with accessibility checks.",
+    "/dispatch Audit this repository's dependencies and test coverage."
+  ]
+}

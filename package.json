@@ -1,0 +1,15 @@
+{
+  "name": "eispatch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "EISPATCH — Easy Dispatch: Visual Prompt Composer for Antigravity and agentic coding hosts",
+  "scripts": {
+    "verify": "node demo/verify-e2e.mjs",
+    "mcp": "node adapters/antigravity/mcp-server.mjs",
+    "preview": "node demo/server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

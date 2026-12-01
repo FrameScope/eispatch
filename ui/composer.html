@@ -1,0 +1,2337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EISPATCH — Interactive Prompt Canvas</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      /* Dark Theme (Default) — Warm Neutrals */
+      --bg-canvas: #1B1B1B;
+      --bg-surface: #242424;
+      --bg-elevated: #2C2B29;
+      --bg-hover: rgba(222, 222, 218, 0.055);
+      --text-primary: #DEDEDA;
+      --text-secondary: #A6A49E;
+      --text-muted: #7C7A74;
+      --border-hairline: rgba(222, 222, 218, 0.085);
+      --border-hover: rgba(222, 222, 218, 0.16);
+      --grid-dot: rgba(222, 222, 218, 0.04);
+
+      --accent: #B98C72;
+      --accent-hover: #A67B62;
+      --accent-soft: rgba(185, 140, 114, 0.14);
+      --accent-fg: #1B1B1B;
+      --success: #7DA38B;
+      --warn: #C5A06B;
+      --warn-soft: rgba(197, 160, 107, 0.13);
+      --danger: #C7746B;
+
+      /* Muted, desaturated category indicators */
+      --kind-mcp: #7D9B8A;
+      --kind-skill: #B98C72;
+      --kind-plugin: #B89F6E;
+      --kind-subagent: #A68493;
+
+      --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, Menlo, monospace;
+      --shadow-float: 0 6px 22px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.16);
+      --shadow-node: 0 2px 10px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.12);
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        --bg-canvas: #F5F4F0;
+        --bg-surface: #EAE8E3;
+        --bg-elevated: #E1DED8;
+        --bg-hover: rgba(35, 34, 31, 0.05);
+        --text-primary: #242320;
+        --text-secondary: #58564F;
+        --text-muted: #7C7971;
+        --border-hairline: rgba(35, 34, 31, 0.09);
+        --border-hover: rgba(35, 34, 31, 0.18);
+        --grid-dot: rgba(35, 34, 31, 0.055);
+        --accent-soft: rgba(185, 140, 114, 0.16);
+        --accent-fg: #FFFFFF;
+        --success: #4F7A61;
+        --warn: #9A7440;
+        --warn-soft: rgba(185, 140, 114, 0.16);
+        --danger: #B3574E;
+        --kind-mcp: #567A66;
+        --kind-skill: #A87B60;
+        --kind-plugin: #9A7E4C;
+        --kind-subagent: #8C6878;
+        --shadow-float: 0 6px 20px rgba(35, 34, 31, 0.08), 0 1px 2px rgba(35, 34, 31, 0.04);
+        --shadow-node: 0 2px 8px rgba(35, 34, 31, 0.06), 0 1px 2px rgba(35, 34, 31, 0.03);
+      }
+    }
+
+    :root[data-theme="light"] {
+      --bg-canvas: #F5F4F0;
+      --bg-surface: #EAE8E3;
+      --bg-elevated: #E1DED8;
+      --bg-hover: rgba(35, 34, 31, 0.05);
+      --text-primary: #242320;
+      --text-secondary: #58564F;
+      --text-muted: #7C7971;
+      --border-hairline: rgba(35, 34, 31, 0.09);
+      --border-hover: rgba(35, 34, 31, 0.18);
+      --grid-dot: rgba(35, 34, 31, 0.055);
+      --accent-soft: rgba(185, 140, 114, 0.16);
+      --accent-fg: #FFFFFF;
+      --success: #4F7A61;
+      --warn: #9A7440;
+      --warn-soft: rgba(185, 140, 114, 0.16);
+      --danger: #B3574E;
+      --kind-mcp: #567A66;
+      --kind-skill: #A87B60;
+      --kind-plugin: #9A7E4C;
+      --kind-subagent: #8C6878;
+      --shadow-float: 0 6px 20px rgba(35, 34, 31, 0.08), 0 1px 2px rgba(35, 34, 31, 0.04);
+      --shadow-node: 0 2px 8px rgba(35, 34, 31, 0.06), 0 1px 2px rgba(35, 34, 31, 0.03);
+    }
+
+    * {
+      box-sizing: border-box;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    *::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* ---- Top Bar ---- */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 46px;
+      padding: 6px 14px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    .top-left, .top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+
+    .brand-mark {
+      width: 18px;
+      height: 18px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .host-meta {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+      letter-spacing: 0;
+    }
+
+    .prompt-bar {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 560px;
+      min-width: 160px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      padding: 2px 4px 2px 10px;
+      transition: border-color 0.15s ease;
+    }
+    .prompt-bar:focus-within { border-color: var(--accent); }
+
+    .prompt-bar input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 13px;
+      padding: 4px 0;
+      min-width: 0;
+    }
+    .prompt-bar input:focus-visible { outline: none; }
+
+    .quiet-count {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* ---- Buttons ---- */
+    button {
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      padding: 5px 10px;
+      white-space: nowrap;
+      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+    button:hover:not(:disabled) {
+      border-color: var(--border-hover);
+      background: var(--bg-hover);
+    }
+    button.ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-secondary);
+    }
+    button.ghost:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: transparent;
+    }
+    button.ghost.active {
+      background: var(--accent-soft);
+      color: var(--text-primary);
+    }
+    button.ghost-danger {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-muted);
+    }
+    button.ghost-danger:hover:not(:disabled) {
+      color: var(--danger);
+      background: rgba(239, 68, 68, 0.08);
+    }
+    button.accent-outline {
+      background: var(--accent-soft);
+      border-color: rgba(185, 140, 114, 0.36);
+      color: var(--text-primary);
+    }
+    button.accent-outline:hover:not(:disabled) {
+      background: rgba(185, 140, 114, 0.24);
+      border-color: var(--accent);
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    button.sm {
+      padding: 3px 8px;
+      font-size: 11.5px;
+    }
+    button:disabled {
+      opacity: 0.36;
+      cursor: not-allowed;
+    }
+
+    /* ---- Fluid Resizable Workspace ---- */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      width: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Resizable Left Drawer */
+    .drawer-left {
+      width: 244px;
+      min-width: 180px;
+      max-width: 380px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px 8px;
+      flex-shrink: 0;
+      transition: width 0.16s ease, padding 0.16s ease, opacity 0.16s ease;
+    }
+    .drawer-left.collapsed {
+      width: 0 !important;
+      min-width: 0 !important;
+      padding: 0;
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    /* Subtle invisible-until-hovered resize handles */
+    .resizer {
+      width: 5px;
+      cursor: col-resize;
+      background: transparent;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 15;
+    }
+    .resizer::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 2px;
+      width: 1px;
+      background: var(--border-hairline);
+      transition: background 0.15s ease, width 0.15s ease;
+    }
+    .resizer:hover::after,
+    .resizer.dragging::after {
+      background: var(--accent);
+      width: 2px;
+    }
+    .resizer.hidden { display: none; }
+
+    /* ---- Capability Sections ---- */
+    .rail-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px 8px;
+    }
+    .rail-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    .dropdown-group {
+      margin-bottom: 4px;
+      border-radius: 8px;
+    }
+    .dropdown-group:not(.collapsed) {
+      background: var(--bg-canvas);
+      padding-bottom: 6px;
+    }
+
+    .dropdown-header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 8px;
+      background: transparent;
+      border: none;
+      border-radius: 8px;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+    }
+    .dropdown-header:hover { background: var(--bg-hover); }
+
+    .cat-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .chevron {
+      font-size: 10px;
+      color: var(--text-muted);
+      width: 10px;
+    }
+    .kind-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot-mcp { background: var(--kind-mcp); }
+    .dot-skill { background: var(--kind-skill); }
+    .dot-plugin { background: var(--kind-plugin); }
+    .dot-subagent { background: var(--kind-subagent); }
+
+    .cat-count {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .cat-count.has-selected { color: var(--text-primary); }
+
+    .dropdown-body {
+      padding: 2px 6px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dropdown-group.collapsed .dropdown-body { display: none; }
+
+    .dropdown-search {
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 11.5px;
+      margin-bottom: 2px;
+    }
+    .dropdown-search::placeholder { color: var(--text-muted); }
+
+    .dropdown-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .cap-option {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.1s ease;
+    }
+    .cap-option:hover { background: var(--bg-hover); }
+    .cap-option.selected { background: var(--accent-soft); }
+
+    .cap-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .cap-name input[type="checkbox"] {
+      accent-color: var(--accent);
+      margin: 0;
+      flex-shrink: 0;
+    }
+    .cap-name span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .rec-star {
+      font-size: 11px;
+      color: var(--warn);
+      flex-shrink: 0;
+    }
+    .empty-filter {
+      padding: 6px 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* ---- Interactive Pan / Zoom / Drag Canvas ---- */
+    .canvas-pane {
+      flex: 1;
+      position: relative;
+      min-width: 240px;
+      min-height: 0;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--grid-dot) 1.2px, transparent 1.2px);
+      background-size: 22px 22px;
+      cursor: grab;
+      user-select: none;
+    }
+    .canvas-pane.panning { cursor: grabbing; }
+
+    .canvas-toolbar {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 14;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px 6px;
+      border-radius: 999px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      box-shadow: var(--shadow-float);
+    }
+    .canvas-toolbar button {
+      border: none;
+      background: transparent;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      border-radius: 999px;
+    }
+    .canvas-toolbar button:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .toolbar-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--border-hairline);
+      margin: 0 2px;
+    }
+    .zoom-readout {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 36px;
+      text-align: center;
+    }
+
+    .canvas-world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      transform-origin: 0 0;
+    }
+
+    svg.edges-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    .graph-node {
+      position: absolute;
+      width: 236px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+      padding: 10px 12px;
+      box-shadow: var(--shadow-node);
+      user-select: text;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .graph-node:hover { border-color: var(--border-hover); }
+    .graph-node.dragging {
+      border-color: var(--accent);
+      box-shadow: var(--shadow-float);
+      z-index: 12;
+      user-select: none;
+    }
+
+    .graph-node.root {
+      width: 310px;
+      border-color: rgba(185, 140, 114, 0.35);
+    }
+
+    .node-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 6px;
+      cursor: grab;
+      user-select: none;
+    }
+    .graph-node.dragging .node-header { cursor: grabbing; }
+
+    .node-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .node-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .node-kind-label {
+      font-size: 10px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+
+    .node-remove {
+      padding: 0 5px;
+      font-size: 13px;
+      line-height: 18px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      opacity: 0.45;
+    }
+    .graph-node:hover .node-remove,
+    .node-remove:focus-visible { opacity: 1; color: var(--text-primary); }
+
+    .root-prompt-body {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+      word-break: break-word;
+      line-height: 1.45;
+    }
+
+    .node-instruction {
+      width: 100%;
+      min-height: 40px;
+      resize: none;
+      overflow: hidden;
+      background: var(--bg-canvas);
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-family: inherit;
+      font-size: 11.5px;
+      line-height: 1.45;
+      display: block;
+    }
+    .node-instruction:hover {
+      border-color: var(--border-hairline);
+      color: var(--text-primary);
+    }
+    .node-instruction:focus {
+      border-color: var(--accent);
+      color: var(--text-primary);
+      outline: none;
+    }
+
+    .node-meta {
+      margin-top: 6px;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .empty-graph-hint {
+      position: absolute;
+      padding: 14px 18px;
+      border-radius: 10px;
+      border: 1px dashed var(--border-hover);
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+      text-align: center;
+      width: 300px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    /* ---- Resizable, Expandable & Collapsible Right Prompt Drawer ---- */
+    .drawer-right {
+      width: 340px;
+      min-width: 240px;
+      max-width: 680px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 12px 14px;
+      gap: 10px;
+      flex-shrink: 0;
+      transition: width 0.16s ease, padding 0.16s ease, opacity 0.16s ease;
+    }
+    .drawer-right.expanded {
+      width: min(560px, 55vw);
+    }
+    .drawer-right.collapsed {
+      width: 0 !important;
+      min-width: 0 !important;
+      padding: 0;
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .inspector-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .inspector-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .inspector-tools {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .manual-pill {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--warn);
+    }
+    .manual-pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--warn);
+    }
+
+    .overwrite-banner {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      background: var(--warn-soft);
+      font-size: 11.5px;
+      color: var(--text-primary);
+    }
+    .overwrite-banner.visible { display: flex; }
+    .overwrite-actions {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-end;
+    }
+
+    textarea.preview-box {
+      flex: 1;
+      width: 100%;
+      min-height: 180px;
+      resize: none;
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.62;
+      white-space: pre-wrap;
+      overflow-y: auto;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    textarea.preview-box[readonly] {
+      border-color: var(--success);
+      background: var(--bg-surface);
+    }
+
+    .inspector-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---- Footer Action Bar ---- */
+    .footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 48px;
+      padding: 6px 14px;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 140px;
+      flex: 1;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .status-dot.approved,
+    .status-dot.dispatched { background: var(--success); }
+
+    .approval-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .approval-label.live { color: var(--success); }
+
+    .status-text {
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .status-text.ok { color: var(--text-secondary); }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .action-divider {
+      width: 1px;
+      height: 18px;
+      background: var(--border-hairline);
+      margin: 0 3px;
+    }
+
+    @media (max-width: 820px) {
+      .host-meta, .quiet-count { display: none; }
+      .drawer-left { width: 210px; }
+      .drawer-right { width: 280px; }
+    }
+
+    /* ---- EISPATCH Contextual Tooltip ---- */
+    .eispatch-tooltip {
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 9999;
+      max-width: 284px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hover);
+      box-shadow: var(--shadow-float);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      line-height: 1.45;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(3px);
+      transition: opacity 0.14s ease, transform 0.14s ease;
+      visibility: hidden;
+    }
+    .eispatch-tooltip.visible {
+      opacity: 1;
+      transform: translateY(0);
+      visibility: visible;
+    }
+    .tip-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      line-height: 1.3;
+    }
+    .tip-category {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-top: 1px;
+      margin-bottom: 7px;
+    }
+    .tip-body {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin: 0;
+    }
+    .tip-tools {
+      margin-top: 7px;
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+    .tip-tools strong {
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+    .tip-relevance {
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid var(--border-hairline);
+      font-size: 11.5px;
+      color: var(--text-primary);
+    }
+    .tip-relevance-label {
+      color: var(--accent);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="top-left">
+        <button id="toggle-left-btn" type="button" class="sm ghost active" aria-label="Toggle capabilities panel" data-tip-control="toggleLeft">Capabilities</button>
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M14.2 5.2H6.4C5.74 5.2 5.2 5.74 5.2 6.4V17.6C5.2 18.26 5.74 18.8 6.4 18.8H14.2" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M5.2 12H18.8" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" />
+            <path d="M15.4 8.6L18.8 12L15.4 15.4" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>EISPATCH</span>
+          <span id="host-badge" class="host-meta">Initializing</span>
+        </div>
+      </div>
+
+      <div class="prompt-bar">
+        <input id="prompt-input" type="text" value="Create a calculator." aria-label="Original prompt" placeholder="Describe what you want to build..." />
+        <button id="reanalyze-btn" type="button" class="sm ghost" data-tip-control="analyze">Analyze</button>
+      </div>
+
+      <div class="top-right">
+        <span id="stats-badge" class="quiet-count">0 capabilities</span>
+        <button id="toggle-right-btn" type="button" class="sm ghost active" aria-label="Toggle final prompt panel" data-tip-control="toggleRight">Prompt</button>
+      </div>
+    </header>
+
+    <main class="workspace" id="workspace">
+      <aside class="drawer-left" id="drawer-left" aria-label="Capability selectors">
+        <div class="rail-header">
+          <h2 class="rail-label">Capabilities</h2>
+        </div>
+        <div id="dropdowns-container"></div>
+      </aside>
+
+      <div class="resizer" id="resizer-left" role="separator" aria-orientation="vertical" aria-label="Resize capabilities panel"></div>
+
+      <section class="canvas-pane" id="canvas-pane" aria-label="Interactive prompt graph canvas">
+        <div class="canvas-world" id="canvas-world">
+          <svg class="edges-layer" id="edges-svg" aria-hidden="true"></svg>
+          <div id="nodes-layer"></div>
+        </div>
+
+        <div class="canvas-toolbar" role="toolbar" aria-label="Canvas controls">
+          <button id="zoom-out-btn" type="button" aria-label="Zoom out">−</button>
+          <span id="zoom-readout" class="zoom-readout">100%</span>
+          <button id="zoom-in-btn" type="button" aria-label="Zoom in">+</button>
+          <span class="toolbar-sep" aria-hidden="true"></span>
+          <button id="align-btn" type="button" aria-label="Auto-align nodes" data-tip-control="align">Align</button>
+          <button id="fit-view-btn" type="button" aria-label="Fit graph to view" data-tip-control="fit">Fit</button>
+        </div>
+      </section>
+
+      <div class="resizer" id="resizer-right" role="separator" aria-orientation="vertical" aria-label="Resize final prompt panel"></div>
+
+      <aside class="drawer-right" id="drawer-right" aria-label="Final compiled prompt editor">
+        <div class="inspector-header">
+          <div class="inspector-title-group">
+            <h2 class="rail-label">Final Prompt</h2>
+            <span id="manual-edit-badge" class="manual-pill">Manual</span>
+          </div>
+          <div class="inspector-tools">
+            <button id="regenerate-btn" type="button" class="sm ghost" data-tip-control="regenerate">Regenerate</button>
+            <button id="expand-right-btn" type="button" class="sm ghost" data-tip-control="expand">Expand</button>
+          </div>
+        </div>
+
+        <div id="overwrite-banner" class="overwrite-banner" role="alert">
+          <span id="overwrite-message">Graph changed while manual prompt edits are active. Overwrite your manual edits?</span>
+          <div class="overwrite-actions">
+            <button id="keep-manual-btn" type="button" class="sm ghost">Keep Manual Edits</button>
+            <button id="confirm-overwrite-btn" type="button" class="sm primary">Overwrite Preview</button>
+          </div>
+        </div>
+
+        <textarea
+          id="preview-box"
+          class="preview-box"
+          aria-label="Editable final compiled prompt"
+          spellcheck="false"
+        >Waiting for graph state...</textarea>
+
+        <div class="inspector-meta">
+          <span id="control-summary">0 selected</span>
+          <span id="lock-hint">Editable</span>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <div class="status-group">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="approval-badge" class="approval-label">Draft</span>
+        <span id="status-text" class="status-text" role="status" aria-live="polite">
+          Drag nodes or pan canvas · Approve to lock · Dispatch to run.
+        </span>
+      </div>
+
+      <div class="actions">
+        <button id="cancel-btn" type="button" class="ghost-danger" data-tip-control="cancel">Cancel</button>
+        <button id="send-original-btn" type="button" class="ghost" data-tip-control="sendOriginal">Send Original Prompt</button>
+        <span class="action-divider" aria-hidden="true"></span>
+        <button id="edit-btn" type="button" disabled data-tip-control="edit">Edit</button>
+        <button id="approve-btn" type="button" class="accent-outline" data-tip-control="approve">Approve</button>
+        <button id="dispatch-btn" type="button" class="primary" disabled data-tip-control="dispatch">Dispatch</button>
+      </div>
+    </footer>
+  </div>
+
+  <div id="eispatch-tooltip" class="eispatch-tooltip" role="tooltip" aria-hidden="true"></div>
+
+  <script>
+    (function () {
+      const CATEGORIES = [
+        { kind: 'mcp', label: 'MCP Servers', shortLabel: 'MCP', placeholder: 'Search MCPs...' },
+        { kind: 'skill', label: 'Skills', shortLabel: 'SKILL', placeholder: 'Search Skills...' },
+        { kind: 'plugin', label: 'Plugins', shortLabel: 'PLUGIN', placeholder: 'Search Plugins...' },
+        { kind: 'subagent', label: 'Bots / Subagents', shortLabel: 'SUBAGENT', placeholder: 'Search Subagents...' },
+      ];
+
+      const KIND_LABELS = {
+        mcp: 'MCP',
+        skill: 'SKILL',
+        plugin: 'PLUGIN',
+        subagent: 'SUBAGENT',
+      };
+
+      function getEdgeColor(kind) {
+        const cs = getComputedStyle(document.documentElement);
+        const varMap = {
+          mcp: '--kind-mcp',
+          skill: '--kind-skill',
+          plugin: '--kind-plugin',
+          subagent: '--kind-subagent',
+        };
+        return cs.getPropertyValue(varMap[kind] || '--accent').trim() || '#B98C72';
+      }
+
+      const state = {
+        mode: window.parent !== window ? 'mcp-app' : 'standalone',
+        hostCapabilities: {},
+        payload: null,
+        compiled: null,
+        pendingGeneratedPrompt: null,
+        manualPromptDirty: false,
+        approved: false,
+        approvedText: null,
+        confirmOriginalPending: false,
+        dispatched: false,
+
+        // Dynamic canvas transform & node positions
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        nodePositions: new Map(), // id -> { x, y }
+        nodeElements: new Map(),  // id -> HTMLElement
+
+        // Flexible layout state
+        leftCollapsed: false,
+        rightCollapsed: false,
+        rightExpanded: false,
+
+        searchByKind: { mcp: '', skill: '', plugin: '', subagent: '' },
+        collapsedByKind: { mcp: false, skill: false, plugin: true, subagent: false },
+        editedInstructions: new Map(),
+        rpcId: 1,
+        pendingRpc: new Map(),
+      };
+
+      const el = {
+        hostBadge: document.getElementById('host-badge'),
+        statsBadge: document.getElementById('stats-badge'),
+        promptInput: document.getElementById('prompt-input'),
+        reanalyzeBtn: document.getElementById('reanalyze-btn'),
+        toggleLeftBtn: document.getElementById('toggle-left-btn'),
+        toggleRightBtn: document.getElementById('toggle-right-btn'),
+        drawerLeft: document.getElementById('drawer-left'),
+        drawerRight: document.getElementById('drawer-right'),
+        resizerLeft: document.getElementById('resizer-left'),
+        resizerRight: document.getElementById('resizer-right'),
+        expandRightBtn: document.getElementById('expand-right-btn'),
+        dropdownsContainer: document.getElementById('dropdowns-container'),
+        canvasPane: document.getElementById('canvas-pane'),
+        canvasWorld: document.getElementById('canvas-world'),
+        edgesSvg: document.getElementById('edges-svg'),
+        nodesLayer: document.getElementById('nodes-layer'),
+        zoomOutBtn: document.getElementById('zoom-out-btn'),
+        zoomInBtn: document.getElementById('zoom-in-btn'),
+        alignBtn: document.getElementById('align-btn'),
+        fitViewBtn: document.getElementById('fit-view-btn'),
+        zoomReadout: document.getElementById('zoom-readout'),
+        previewBox: document.getElementById('preview-box'),
+        manualEditBadge: document.getElementById('manual-edit-badge'),
+        regenerateBtn: document.getElementById('regenerate-btn'),
+        overwriteBanner: document.getElementById('overwrite-banner'),
+        overwriteMessage: document.getElementById('overwrite-message'),
+        keepManualBtn: document.getElementById('keep-manual-btn'),
+        confirmOverwriteBtn: document.getElementById('confirm-overwrite-btn'),
+        controlSummary: document.getElementById('control-summary'),
+        lockHint: document.getElementById('lock-hint'),
+        statusDot: document.getElementById('status-dot'),
+        approvalBadge: document.getElementById('approval-badge'),
+        statusText: document.getElementById('status-text'),
+        cancelBtn: document.getElementById('cancel-btn'),
+        sendOriginalBtn: document.getElementById('send-original-btn'),
+        editBtn: document.getElementById('edit-btn'),
+        approveBtn: document.getElementById('approve-btn'),
+        dispatchBtn: document.getElementById('dispatch-btn'),
+        tooltip: document.getElementById('eispatch-tooltip'),
+      };
+
+      // ---- EISPATCH Contextual Tooltip Engine (Grounded, Multilingual, Keyboard-Accessible) ----
+      let tooltipTimer = null;
+      let activeTipTarget = null;
+
+      function isNepaliPrompt() {
+        return /[\u0900-\u097F]/.test(el.promptInput.value || '');
+      }
+
+      function formatDisplayName(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return 'Capability';
+        return s
+          .replace(/[-_]+/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+      }
+
+      function getLocalizedCategory(kind) {
+        const ne = isNepaliPrompt();
+        const map = {
+          mcp: ne ? 'MCP उपकरण (MCP Server)' : 'MCP Server',
+          skill: ne ? 'सीप (Skill)' : 'Skill',
+          plugin: ne ? 'प्लगइन (Plugin)' : 'Plugin',
+          subagent: ne ? 'सहायक (Subagent)' : 'Subagent',
+          control: ne ? 'नियन्त्रण (Control)' : 'Control',
+          prompt: ne ? 'मूल प्रम्प्ट (Root Prompt)' : 'Original Prompt',
+        };
+        return map[kind] || 'Capability';
+      }
+
+      const CONTROL_TOOLTIPS = {
+        toggleLeft: {
+          title: 'Capabilities',
+          body: 'Show or hide the installed MCP servers, skills, plugins, and subagents.',
+          bodyNe: 'स्थापित MCP, सीप, प्लगइन र सहायकहरूको सूची देखाउनुहोस् वा लुकाउनुहोस्।',
+        },
+        toggleRight: {
+          title: 'Final Prompt',
+          body: 'Show or hide the editable final prompt preview panel.',
+          bodyNe: 'अन्तिम प्रम्प्ट सम्पादन प्यानल देखाउनुहोस् वा लुकाउनुहोस्।',
+        },
+        analyze: {
+          title: 'Analyze Prompt',
+          body: 'Re-scan installed capabilities and refresh recommendations for your current prompt.',
+          bodyNe: 'तपाईंको हालको प्रम्प्टका लागि सान्दर्भिक क्षमताहरू पुनः सिफारिस गर्नुहोस्।',
+        },
+        align: {
+          title: 'Align Graph',
+          body: 'Reset dragged nodes back into a clean, centered tree layout.',
+          bodyNe: 'सबै नोडहरूलाई सफा र केन्द्रित संरचनामा मिलाउनुहोस्।',
+        },
+        fit: {
+          title: 'Fit to View',
+          body: 'Scale and center the entire graph to fit the visible canvas.',
+          bodyNe: 'सम्पूर्ण ग्राफलाई उपलब्ध क्यानभासमा मिल्ने गरी केन्द्रित गर्नुहोस्।',
+        },
+        regenerate: {
+          title: 'Regenerate Prompt',
+          body: 'Rebuild the final prompt from your current graph selections. Asks before overwriting manual edits.',
+          bodyNe: 'हालको ग्राफबाट अन्तिम प्रम्प्ट पुनः तयार गर्नुहोस् (म्यानुअल सम्पादन सुरक्षित राख्दै)।',
+        },
+        expand: {
+          title: 'Expand Editor',
+          body: 'Widen or compact the final prompt editor for comfortable reading and editing.',
+          bodyNe: 'अन्तिम प्रम्प्ट सम्पादकलाई फराकिलो वा सानो बनाउनुहोस्।',
+        },
+        cancel: {
+          title: 'Cancel',
+          body: 'Abort composition without sending any prompt to the agent.',
+          bodyNe: 'कुनै पनि प्रम्प्ट नपठाई रचना रद्द गर्नुहोस्।',
+        },
+        sendOriginal: {
+          title: 'Send Original Prompt',
+          body: 'Bypass capability additions and send your unmodified prompt after a quick confirmation.',
+          bodyNe: 'थप क्षमताहरू बिना तपाईंको मूल प्रम्प्ट सिधै पठाउनुहोस्।',
+        },
+        edit: {
+          title: 'Edit Prompt',
+          body: 'Unlock the approved prompt for changes. Clears current approval until you approve again.',
+          bodyNe: 'स्वीकृत प्रम्प्ट पुनः सम्पादन गर्न अनलक गर्नुहोस् (स्वीकृति रद्द हुन्छ)।',
+        },
+        approve: {
+          title: 'Approve Prompt',
+          body: 'Lock the exact text in Final Prompt so it is ready to dispatch. Does not execute on its own.',
+          bodyNe: 'अन्तिम प्रम्प्टलाई जस्ताको तस्तै लक गर्नुहोस् (तुरुन्तै कार्यान्वयन हुँदैन)।',
+        },
+        dispatch: {
+          title: 'Dispatch',
+          body: 'Send your approved prompt into this active session once. Enabled only after Approve.',
+          bodyNe: 'स्वीकृत प्रम्प्टलाई सक्रिय सत्रमा एकपटक पठाउनुहोस्।',
+        },
+      };
+
+      function buildCapabilityTooltip(node) {
+        const ne = isNepaliPrompt();
+        const title = formatDisplayName(node.label);
+        const category = getLocalizedCategory(node.kind);
+        const desc = (node.description && String(node.description).trim())
+          ? String(node.description).trim()
+          : (ne
+              ? 'यस क्षमताका लागि मेटाडेटामा विवरण उपलब्ध छैन।'
+              : 'No description was provided in this capability’s installed metadata.');
+
+        const tools = Array.isArray(node.tools) && node.tools.length > 0
+          ? node.tools.slice(0, 5).join(', ') + (node.tools.length > 5 ? ` (+${node.tools.length - 5})` : '')
+          : '';
+
+        const inst = (state.editedInstructions.get(node.capabilityId) ?? node.instruction ?? '').trim();
+        const showRelevance = (node.recommended || node.selected) && inst;
+
+        return {
+          title,
+          category,
+          body: desc,
+          toolsLabel: ne ? 'मुख्य उपकरणहरू:' : 'Primary functions:',
+          tools,
+          relevanceLabel: ne ? 'यो प्रम्प्टका लागि उपयोगी:' : 'Useful for this prompt:',
+          relevance: showRelevance ? inst : '',
+        };
+      }
+
+      function positionTooltip(targetEl, preferredPlacement) {
+        const tip = el.tooltip;
+        const rect = targetEl.getBoundingClientRect();
+        const tipW = tip.offsetWidth || 260;
+        const tipH = tip.offsetHeight || 100;
+        const gap = 10;
+        const margin = 10;
+
+        let left;
+        let top;
+
+        if (preferredPlacement === 'right') {
+          left = rect.right + gap;
+          top = rect.top + (rect.height - tipH) / 2;
+          if (left + tipW > window.innerWidth - margin) {
+            left = rect.left - tipW - gap;
+          }
+        } else if (preferredPlacement === 'bottom') {
+          left = rect.left + (rect.width - tipW) / 2;
+          top = rect.bottom + gap;
+          if (top + tipH > window.innerHeight - margin) {
+            top = rect.top - tipH - gap;
+          }
+        } else {
+          // Default 'top' (above footer/toolbar/node), flipping below if clipped
+          left = rect.left + (rect.width - tipW) / 2;
+          top = rect.top - tipH - gap;
+          if (top < margin) {
+            top = rect.bottom + gap;
+          }
+        }
+
+        left = Math.max(margin, Math.min(window.innerWidth - tipW - margin, Math.round(left)));
+        top = Math.max(margin, Math.min(window.innerHeight - tipH - margin, Math.round(top)));
+        tip.style.left = `${left}px`;
+        tip.style.top = `${top}px`;
+      }
+
+      function showTooltip(targetEl, data, placement = 'top', immediate = false) {
+        clearTimeout(tooltipTimer);
+        activeTipTarget = targetEl;
+
+        const renderAndShow = () => {
+          if (activeTipTarget !== targetEl) return;
+          el.tooltip.innerHTML = `
+            <div class="tip-title">${escapeHtml(data.title)}</div>
+            <div class="tip-category">${escapeHtml(data.category)}</div>
+            <p class="tip-body">${escapeHtml(data.body)}</p>
+            ${data.tools ? `<div class="tip-tools"><strong>${escapeHtml(data.toolsLabel)}</strong> ${escapeHtml(data.tools)}</div>` : ''}
+            ${data.relevance ? `<div class="tip-relevance"><span class="tip-relevance-label">${escapeHtml(data.relevanceLabel)}</span> ${escapeHtml(data.relevance)}</div>` : ''}
+          `;
+          el.tooltip.setAttribute('aria-hidden', 'false');
+          el.tooltip.classList.add('visible');
+          positionTooltip(targetEl, placement);
+        };
+
+        if (immediate) renderAndShow();
+        else tooltipTimer = setTimeout(renderAndShow, 150);
+      }
+
+      function hideTooltip() {
+        clearTimeout(tooltipTimer);
+        activeTipTarget = null;
+        el.tooltip.classList.remove('visible');
+        el.tooltip.setAttribute('aria-hidden', 'true');
+      }
+
+      function attachTooltip(targetEl, getData, placement = 'top') {
+        targetEl.addEventListener('mouseenter', () => showTooltip(targetEl, getData(), placement, false));
+        targetEl.addEventListener('mouseleave', () => hideTooltip());
+        targetEl.addEventListener('focusin', () => showTooltip(targetEl, getData(), placement, true));
+        targetEl.addEventListener('focusout', () => hideTooltip());
+      }
+
+      function wireControlTooltips() {
+        document.querySelectorAll('[data-tip-control]').forEach((btn) => {
+          const key = btn.getAttribute('data-tip-control');
+          const def = CONTROL_TOOLTIPS[key];
+          if (!def) return;
+          const isTop = Boolean(btn.closest('.topbar') || btn.closest('.inspector-header'));
+          attachTooltip(
+            btn,
+            () => ({
+              title: def.title,
+              category: getLocalizedCategory('control'),
+              body: isNepaliPrompt() ? def.bodyNe : def.body,
+            }),
+            isTop ? 'bottom' : 'top'
+          );
+        });
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') hideTooltip();
+      });
+
+      function setStatus(msg, isOk = false) {
+        el.statusText.textContent = msg;
+        el.statusText.className = isOk ? 'status-text ok' : 'status-text';
+      }
+
+      function resetOriginalConfirm() {
+        state.confirmOriginalPending = false;
+        el.sendOriginalBtn.textContent = 'Send Original Prompt';
+      }
+
+      function syncApprovalUI() {
+        el.previewBox.readOnly = state.approved || state.dispatched;
+        el.approveBtn.disabled = state.approved || state.dispatched;
+        el.editBtn.disabled = !state.approved || state.dispatched;
+        el.dispatchBtn.disabled = !state.approved || state.dispatched;
+        el.sendOriginalBtn.disabled = state.dispatched;
+
+        if (state.dispatched) {
+          el.approvalBadge.textContent = 'Dispatched';
+          el.approvalBadge.className = 'approval-label live';
+          el.statusDot.className = 'status-dot dispatched';
+          el.lockHint.textContent = 'Dispatched';
+        } else if (state.approved) {
+          el.approvalBadge.textContent = 'Approved';
+          el.approvalBadge.className = 'approval-label live';
+          el.statusDot.className = 'status-dot approved';
+          el.lockHint.textContent = 'Locked for dispatch';
+        } else {
+          el.approvalBadge.textContent = 'Draft';
+          el.approvalBadge.className = 'approval-label';
+          el.statusDot.className = 'status-dot';
+          el.lockHint.textContent = 'Editable';
+        }
+      }
+
+      function invalidateApproval(reason) {
+        const wasApproved = state.approved;
+        state.approved = false;
+        state.approvedText = null;
+        resetOriginalConfirm();
+        syncApprovalUI();
+        if (wasApproved && reason) {
+          setStatus(`Approval cleared (${reason}). Click Approve to lock before dispatching.`);
+        }
+      }
+
+      function setManualDirty(isDirty) {
+        state.manualPromptDirty = isDirty;
+        el.manualEditBadge.style.display = isDirty ? 'inline-flex' : 'none';
+        if (!isDirty) {
+          el.overwriteBanner.classList.remove('visible');
+          state.pendingGeneratedPrompt = null;
+        }
+      }
+
+      function promptOverwriteConfirmation(generatedPrompt, reasonText) {
+        state.pendingGeneratedPrompt = generatedPrompt;
+        el.overwriteMessage.textContent =
+          reasonText || 'Graph changed while manual prompt edits are active. Overwrite your manual edits?';
+        el.overwriteBanner.classList.add('visible');
+      }
+
+      // ---- Flexible Drawer Toggles & Resizers ----
+      function syncDrawers() {
+        el.drawerLeft.classList.toggle('collapsed', state.leftCollapsed);
+        el.resizerLeft.classList.toggle('hidden', state.leftCollapsed);
+        el.toggleLeftBtn.classList.toggle('active', !state.leftCollapsed);
+
+        el.drawerRight.classList.toggle('collapsed', state.rightCollapsed);
+        el.drawerRight.classList.toggle('expanded', !state.rightCollapsed && state.rightExpanded);
+        el.resizerRight.classList.toggle('hidden', state.rightCollapsed);
+        el.toggleRightBtn.classList.toggle('active', !state.rightCollapsed);
+        el.expandRightBtn.textContent = state.rightExpanded ? 'Compact' : 'Expand';
+
+        requestAnimationFrame(() => fitGraphToView());
+      }
+
+      function attachResizer(resizerEl, drawerEl, side) {
+        resizerEl.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          resizerEl.classList.add('dragging');
+          resizerEl.setPointerCapture(e.pointerId);
+          const startX = e.clientX;
+          const startWidth = drawerEl.getBoundingClientRect().width;
+          drawerEl.style.transition = 'none';
+
+          const onMove = (ev) => {
+            const dx = ev.clientX - startX;
+            const nextW = side === 'left'
+              ? Math.max(180, Math.min(380, startWidth + dx))
+              : Math.max(240, Math.min(680, startWidth - dx));
+            drawerEl.style.width = `${nextW}px`;
+            if (side === 'right') state.rightExpanded = nextW > 440;
+          };
+
+          const onUp = () => {
+            resizerEl.classList.remove('dragging');
+            drawerEl.style.transition = '';
+            resizerEl.removeEventListener('pointermove', onMove);
+            resizerEl.removeEventListener('pointerup', onUp);
+            el.expandRightBtn.textContent = state.rightExpanded ? 'Compact' : 'Expand';
+          };
+
+          resizerEl.addEventListener('pointermove', onMove);
+          resizerEl.addEventListener('pointerup', onUp);
+        });
+      }
+
+      // ---- Canvas Transform (Pan + Zoom + Fit-to-View) ----
+      function applyCanvasTransform() {
+        el.canvasWorld.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+        el.zoomReadout.textContent = `${Math.round(state.zoom * 100)}%`;
+        el.canvasPane.style.backgroundPosition = `${state.panX}px ${state.panY}px`;
+      }
+
+      function zoomAroundCenter(nextZoom) {
+        const clamped = Math.max(0.45, Math.min(1.5, Number(nextZoom.toFixed(2))));
+        const rect = el.canvasPane.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        const worldX = (cx - state.panX) / state.zoom;
+        const worldY = (cy - state.panY) / state.zoom;
+        state.zoom = clamped;
+        state.panX = Math.round(cx - worldX * state.zoom);
+        state.panY = Math.round(cy - worldY * state.zoom);
+        applyCanvasTransform();
+      }
+
+      function fitGraphToView() {
+        if (state.nodeElements.size === 0) return;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+        for (const [id, nodeEl] of state.nodeElements.entries()) {
+          const pos = state.nodePositions.get(id);
+          if (!pos) continue;
+          const w = nodeEl.offsetWidth || 236;
+          const h = nodeEl.offsetHeight || 110;
+          minX = Math.min(minX, pos.x);
+          minY = Math.min(minY, pos.y);
+          maxX = Math.max(maxX, pos.x + w);
+          maxY = Math.max(maxY, pos.y + h);
+        }
+
+        if (!Number.isFinite(minX)) return;
+        const rect = el.canvasPane.getBoundingClientRect();
+        const padX = 40;
+        const padY = 48;
+        const availW = Math.max(200, rect.width - padX * 2);
+        const availH = Math.max(200, rect.height - padY * 2 - 36);
+        const contentW = Math.max(1, maxX - minX);
+        const contentH = Math.max(1, maxY - minY);
+
+        const fitScale = Math.max(0.55, Math.min(1, availW / contentW, availH / contentH));
+        state.zoom = Number(fitScale.toFixed(2));
+        state.panX = Math.round((rect.width - contentW * state.zoom) / 2 - minX * state.zoom);
+        state.panY = Math.round((rect.height - 36 - contentH * state.zoom) / 2 - minY * state.zoom);
+        applyCanvasTransform();
+      }
+
+      // ---- SEP-1865 MCP Apps JSON-RPC Bridge ----
+      function rpcRequest(method, params) {
+        return new Promise((resolve, reject) => {
+          const id = state.rpcId++;
+          state.pendingRpc.set(id, { resolve, reject });
+          window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+        });
+      }
+
+      function rpcNotify(method, params) {
+        window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+      }
+
+      function applyHostContext(ctx) {
+        if (!ctx) return;
+        if (ctx.theme === 'light' || ctx.theme === 'dark') {
+          document.documentElement.setAttribute('data-theme', ctx.theme);
+          requestAnimationFrame(() => updateEdgesOnly());
+        }
+      }
+
+      function reportInlineHeight() {
+        if (state.mode !== 'mcp-app') return;
+        rpcNotify('ui/notifications/size-changed', { height: 680 });
+      }
+
+      window.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!msg || msg.jsonrpc !== '2.0') return;
+
+        if (msg.method === 'ping' && msg.id !== undefined) {
+          window.parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
+          return;
+        }
+
+        if (msg.id && state.pendingRpc.has(msg.id)) {
+          const { resolve, reject } = state.pendingRpc.get(msg.id);
+          state.pendingRpc.delete(msg.id);
+          if (msg.error) reject(new Error(msg.error.message || 'RPC error'));
+          else resolve(msg.result);
+          return;
+        }
+
+        if (msg.method === 'ui/notifications/tool-input' && msg.params?.arguments?.prompt) {
+          el.promptInput.value = msg.params.arguments.prompt;
+          setStatus(`Analyzing "${msg.params.arguments.prompt}"...`);
+        } else if (msg.method === 'ui/notifications/tool-result' && msg.params?.structuredContent) {
+          loadPayload(msg.params.structuredContent);
+        } else if (msg.method === 'ui/notifications/host-context-changed') {
+          applyHostContext(msg.params);
+        }
+      });
+
+      // ---- Real-Time Compilation ----
+      function compileLocally(prompt, selectedNodes) {
+        const cleanPrompt = String(prompt || '').trim();
+        const lines = [
+          '<!-- DISPATCH_COMPILED_PROMPT v1.0 -->',
+          '## Objective',
+          cleanPrompt,
+          '',
+        ];
+
+        if (selectedNodes.length > 0) {
+          lines.push('## Approved Capabilities & Node Instructions');
+          lines.push('Use the following user-approved capabilities in support of the objective above:');
+          lines.push('');
+          selectedNodes.forEach((node, index) => {
+            const tag = KIND_LABELS[node.kind] || String(node.kind || 'capability').toUpperCase();
+            const enforcementLabel = node.enforceable ? 'enforceable tool scope' : 'advisory guidance';
+            lines.push(`${index + 1}. **[${tag}] \`${node.label}\`** *(${enforcementLabel})*`);
+            const inst = (state.editedInstructions.get(node.capabilityId) ?? node.instruction ?? '').trim();
+            if (inst) lines.push(`   - Instruction: ${inst}`);
+            if (Array.isArray(node.tools) && node.tools.length > 0) {
+              lines.push(
+                `   - Scoped Tools: ${node.tools.slice(0, 8).map((t) => `\`${t}\``).join(', ')}${
+                  node.tools.length > 8 ? ` (+${node.tools.length - 8} more)` : ''
+                }`
+              );
+            }
+          });
+          lines.push('');
+        } else {
+          lines.push('## Approved Capabilities');
+          lines.push('No extra capabilities selected; proceed with default host tools only.');
+          lines.push('');
+        }
+
+        lines.push('## Execution Guardrail');
+        lines.push('This prompt was explicitly reviewed and approved by the user in EISPATCH. Proceed with execution.');
+
+        const enforceableCount = selectedNodes.filter((n) => n.kind === 'mcp').length;
+        return {
+          compiledPrompt: lines.join('\n'),
+          summary: {
+            selectedCount: selectedNodes.length,
+            enforceableCount,
+            advisoryCount: selectedNodes.length - enforceableCount,
+          },
+        };
+      }
+
+      function syncPreviewRealtime(options = {}) {
+        if (!state.payload) return;
+        const forceOverwrite = Boolean(options.forceOverwrite);
+        const selectedNodes = state.payload.graph.nodes
+          .filter((n) => n.type === 'capability' && n.selected)
+          .map((n) => ({
+            ...n,
+            instruction: state.editedInstructions.get(n.capabilityId) ?? n.instruction,
+          }));
+
+        const generated = compileLocally(el.promptInput.value, selectedNodes);
+        state.compiled = generated;
+
+        const s = generated.summary;
+        el.controlSummary.textContent =
+          `${s.selectedCount} selected · ${s.enforceableCount} MCP · ${s.advisoryCount} advisory`;
+
+        if (state.manualPromptDirty && !forceOverwrite) {
+          promptOverwriteConfirmation(
+            generated.compiledPrompt,
+            'Graph or prompt inputs changed. Keep your manual final-prompt edits or overwrite them?'
+          );
+          return;
+        }
+
+        el.previewBox.value = generated.compiledPrompt;
+        setManualDirty(false);
+      }
+
+      async function callDiscover(prompt) {
+        setStatus('Discovering installed capabilities...');
+        if (state.mode === 'mcp-app') {
+          const res = await rpcRequest('tools/call', {
+            name: 'dispatch_discover',
+            arguments: { prompt },
+          });
+          if (res?.structuredContent) loadPayload(res.structuredContent, { preserveManual: state.manualPromptDirty });
+        } else {
+          const res = await fetch('/api/compose', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt }),
+          }).then((r) => r.json());
+          loadPayload(res, { preserveManual: state.manualPromptDirty });
+        }
+      }
+
+      function loadPayload(payload, options = {}) {
+        state.payload = payload;
+        state.dispatched = false;
+        state.approved = false;
+        state.approvedText = null;
+        state.nodePositions.clear();
+        resetOriginalConfirm();
+        syncApprovalUI();
+        el.promptInput.value = payload.prompt || '';
+
+        for (const node of payload.graph.nodes) {
+          if (node.type === 'capability' && state.editedInstructions.has(node.capabilityId)) {
+            node.instruction = state.editedInstructions.get(node.capabilityId);
+          }
+        }
+
+        const capCount = payload.graph.nodes.filter((n) => n.type === 'capability').length;
+        el.statsBadge.textContent = `${capCount} capabilities`;
+        renderDropdowns();
+        renderGraph({ autoLayout: true });
+        syncPreviewRealtime({ forceOverwrite: !options.preserveManual });
+        reportInlineHeight();
+        setStatus('Drag nodes or pan canvas · Approve to lock · Dispatch to run.');
+      }
+
+      // ---- 4 Compact Searchable Multi-Select Sections ----
+      function renderDropdowns() {
+        if (!state.payload) return;
+        const allCaps = state.payload.graph.nodes.filter((n) => n.type === 'capability');
+        el.dropdownsContainer.innerHTML = '';
+
+        CATEGORIES.forEach((cat) => {
+          const catCaps = allCaps.filter((c) => c.kind === cat.kind);
+          const selectedCount = catCaps.filter((c) => c.selected).length;
+          const isCollapsed = Boolean(state.collapsedByKind[cat.kind]);
+
+          const group = document.createElement('div');
+          group.className = `dropdown-group ${isCollapsed ? 'collapsed' : ''}`;
+          group.dataset.category = cat.kind;
+
+          const header = document.createElement('button');
+          header.type = 'button';
+          header.className = 'dropdown-header';
+          header.setAttribute('aria-expanded', String(!isCollapsed));
+          header.innerHTML = `
+            <span class="cat-left">
+              <span class="chevron">${isCollapsed ? '▸' : '▾'}</span>
+              <span class="kind-dot dot-${cat.kind}"></span>
+              <span>${cat.label}</span>
+            </span>
+            <span class="cat-count ${selectedCount > 0 ? 'has-selected' : ''}">${selectedCount}/${catCaps.length}</span>
+          `;
+          header.addEventListener('click', () => {
+            state.collapsedByKind[cat.kind] = !state.collapsedByKind[cat.kind];
+            renderDropdowns();
+          });
+
+          const body = document.createElement('div');
+          body.className = 'dropdown-body';
+
+          const searchInput = document.createElement('input');
+          searchInput.type = 'search';
+          searchInput.className = 'dropdown-search';
+          searchInput.placeholder = cat.placeholder;
+          searchInput.value = state.searchByKind[cat.kind] || '';
+          searchInput.setAttribute('aria-label', cat.placeholder);
+          searchInput.addEventListener('input', (e) => {
+            state.searchByKind[cat.kind] = e.target.value;
+            renderDropdownList(listEl, cat.kind);
+          });
+
+          const listEl = document.createElement('div');
+          listEl.className = 'dropdown-list';
+
+          body.appendChild(searchInput);
+          body.appendChild(listEl);
+          group.appendChild(header);
+          group.appendChild(body);
+          el.dropdownsContainer.appendChild(group);
+
+          renderDropdownList(listEl, cat.kind);
+        });
+      }
+
+      function renderDropdownList(listEl, kind) {
+        const allCaps = state.payload.graph.nodes.filter((n) => n.type === 'capability' && n.kind === kind);
+        const query = (state.searchByKind[kind] || '').trim().toLowerCase();
+        const items = allCaps
+          .filter((c) => {
+            if (!query) return true;
+            const hay = `${c.label} ${c.description || ''} ${(c.tools || []).join(' ')}`.toLowerCase();
+            return hay.includes(query);
+          })
+          .sort((a, b) => {
+            if (Boolean(b.selected) !== Boolean(a.selected)) return b.selected ? 1 : -1;
+            if (Boolean(b.recommended) !== Boolean(a.recommended)) return b.recommended ? 1 : -1;
+            if (b.score !== a.score) return b.score - a.score;
+            return a.label.localeCompare(b.label);
+          });
+
+        listEl.innerHTML = '';
+        if (items.length === 0) {
+          listEl.innerHTML = `<div class="empty-filter">No matching ${kind}s</div>`;
+          return;
+        }
+
+        items.forEach((node) => {
+          const item = document.createElement('label');
+          item.className = `cap-option ${node.selected ? 'selected' : ''}`;
+          item.innerHTML = `
+            <span class="cap-name">
+              <input type="checkbox" ${node.selected ? 'checked' : ''} />
+              <span>${escapeHtml(node.label)}</span>
+            </span>
+            ${node.recommended ? '<span class="rec-star" aria-label="Recommended">★</span>' : ''}
+          `;
+          attachTooltip(item, () => buildCapabilityTooltip(node), 'right');
+          item.querySelector('input').addEventListener('change', (e) => {
+            hideTooltip();
+            node.selected = e.target.checked;
+            state.dispatched = false;
+            invalidateApproval('capability selection changed');
+            renderDropdowns();
+            renderGraph({ autoLayout: false });
+            syncPreviewRealtime();
+          });
+          listEl.appendChild(item);
+        });
+      }
+
+      // ---- Auto-Grow Instruction Field ----
+      function autoGrow(textarea) {
+        textarea.style.height = 'auto';
+        textarea.style.height = `${Math.max(40, textarea.scrollHeight)}px`;
+      }
+
+      // ---- Live Anchored SVG Connections ----
+      function updateEdgesOnly() {
+        el.edgesSvg.innerHTML = '';
+        const rootId = 'node:prompt';
+        const rootEl = state.nodeElements.get(rootId);
+        const rootPos = state.nodePositions.get(rootId);
+        if (!rootEl || !rootPos) return;
+
+        const rootAnchorX = rootPos.x + (rootEl.offsetWidth || 310) / 2;
+        const rootAnchorY = rootPos.y + (rootEl.offsetHeight || 72);
+
+        const capIds = [...state.nodeElements.keys()].filter((id) => id !== rootId);
+        if (capIds.length === 0) return;
+
+        const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#B98C72';
+        const rootDot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        rootDot.setAttribute('cx', String(rootAnchorX));
+        rootDot.setAttribute('cy', String(rootAnchorY));
+        rootDot.setAttribute('r', '3');
+        rootDot.setAttribute('fill', accentColor);
+        rootDot.setAttribute('fill-opacity', '0.75');
+        el.edgesSvg.appendChild(rootDot);
+
+        for (const id of capIds) {
+          const nodeEl = state.nodeElements.get(id);
+          const pos = state.nodePositions.get(id);
+          if (!nodeEl || !pos) continue;
+
+          const kind = nodeEl.dataset.kind || 'skill';
+          const enforceable = nodeEl.dataset.enforceable === 'true';
+          const targetX = pos.x + (nodeEl.offsetWidth || 236) / 2;
+          const targetY = pos.y;
+          const color = getEdgeColor(kind);
+          const dy = Math.max(42, Math.abs(targetY - rootAnchorY) * 0.5);
+
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute(
+            'd',
+            `M ${rootAnchorX} ${rootAnchorY} C ${rootAnchorX} ${rootAnchorY + dy}, ${targetX} ${targetY - dy}, ${targetX} ${targetY}`
+          );
+          path.setAttribute('fill', 'none');
+          path.setAttribute('stroke', color);
+          path.setAttribute('stroke-opacity', '0.42');
+          path.setAttribute('stroke-width', '1.35');
+          if (!enforceable) path.setAttribute('stroke-dasharray', '4,4');
+          el.edgesSvg.appendChild(path);
+
+          const targetDot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          targetDot.setAttribute('cx', String(targetX));
+          targetDot.setAttribute('cy', String(targetY));
+          targetDot.setAttribute('r', '2.5');
+          targetDot.setAttribute('fill', color);
+          targetDot.setAttribute('fill-opacity', '0.7');
+          el.edgesSvg.appendChild(targetDot);
+        }
+      }
+
+      // ---- Draggable Node Behavior ----
+      function makeNodeDraggable(nodeEl, nodeId) {
+        const header = nodeEl.querySelector('.node-header');
+        if (!header) return;
+
+        header.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('button')) return;
+          hideTooltip();
+          e.stopPropagation();
+          nodeEl.classList.add('dragging');
+          header.setPointerCapture(e.pointerId);
+
+          const startClientX = e.clientX;
+          const startClientY = e.clientY;
+          const startPos = state.nodePositions.get(nodeId) || { x: 0, y: 0 };
+
+          const onMove = (ev) => {
+            const dx = (ev.clientX - startClientX) / state.zoom;
+            const dy = (ev.clientY - startClientY) / state.zoom;
+            const nextPos = {
+              x: Math.round(startPos.x + dx),
+              y: Math.round(startPos.y + dy),
+            };
+            state.nodePositions.set(nodeId, nextPos);
+            nodeEl.style.left = `${nextPos.x}px`;
+            nodeEl.style.top = `${nextPos.y}px`;
+            updateEdgesOnly();
+          };
+
+          const onUp = () => {
+            nodeEl.classList.remove('dragging');
+            header.removeEventListener('pointermove', onMove);
+            header.removeEventListener('pointerup', onUp);
+          };
+
+          header.addEventListener('pointermove', onMove);
+          header.addEventListener('pointerup', onUp);
+        });
+      }
+
+      // ---- Dynamic Graph Layout & Rendering ----
+      function computeAutoPositions(selectedCaps) {
+        const rootWidth = 310;
+        const nodeWidth = 236;
+        const gapX = 28;
+        const rowGapY = 188;
+        const cols = Math.min(3, Math.max(1, selectedCaps.length));
+
+        state.nodePositions.set('node:prompt', { x: -Math.round(rootWidth / 2), y: 0 });
+
+        selectedCaps.forEach((node, idx) => {
+          const col = idx % cols;
+          const row = Math.floor(idx / cols);
+          const itemsInRow = Math.min(cols, selectedCaps.length - row * cols);
+          const rowW = itemsInRow * nodeWidth + (itemsInRow - 1) * gapX;
+          const startX = -Math.round(rowW / 2);
+          state.nodePositions.set(node.id, {
+            x: startX + col * (nodeWidth + gapX),
+            y: 148 + row * rowGapY,
+          });
+        });
+      }
+
+      function renderGraph(options = {}) {
+        if (!state.payload) return;
+        const selectedCaps = state.payload.graph.nodes.filter(
+          (n) => n.type === 'capability' && n.selected
+        );
+
+        if (options.autoLayout || !state.nodePositions.has('node:prompt')) {
+          computeAutoPositions(selectedCaps);
+        } else {
+          // Place any newly added nodes cleanly without disturbing manually dragged nodes
+          selectedCaps.forEach((node, idx) => {
+            if (!state.nodePositions.has(node.id)) {
+              const col = idx % 3;
+              const row = Math.floor(idx / 3);
+              state.nodePositions.set(node.id, {
+                x: -380 + col * 264,
+                y: 148 + row * 188,
+              });
+            }
+          });
+        }
+
+        el.nodesLayer.innerHTML = '';
+        state.nodeElements.clear();
+
+        // 1. Root Prompt Node
+        const rootPos = state.nodePositions.get('node:prompt') || { x: -155, y: 0 };
+        const rootDiv = document.createElement('div');
+        rootDiv.className = 'graph-node root';
+        rootDiv.style.left = `${rootPos.x}px`;
+        rootDiv.style.top = `${rootPos.y}px`;
+        rootDiv.innerHTML = `
+          <div class="node-header" tabindex="0">
+            <span class="node-title">Prompt</span>
+            <span class="node-kind-label">ROOT</span>
+          </div>
+          <div id="root-prompt-text" class="root-prompt-body">${escapeHtml(el.promptInput.value.trim() || '(empty prompt)')}</div>
+        `;
+        attachTooltip(
+          rootDiv.querySelector('.node-header'),
+          () => ({
+            title: 'Prompt',
+            category: getLocalizedCategory('prompt'),
+            body: isNepaliPrompt()
+              ? 'यो तपाईंको मूल अनुरोध हो। यसलाई सार्न हेडर तान्नुहोस् वा माथिको बक्समा सम्पादन गर्नुहोस्।'
+              : 'Your original objective. Drag this node to reposition it, or edit the prompt bar above.',
+          }),
+          'top'
+        );
+        el.nodesLayer.appendChild(rootDiv);
+        state.nodeElements.set('node:prompt', rootDiv);
+        makeNodeDraggable(rootDiv, 'node:prompt');
+
+        if (selectedCaps.length === 0) {
+          const hint = document.createElement('div');
+          hint.className = 'empty-graph-hint';
+          hint.style.left = '-150px';
+          hint.style.top = '140px';
+          hint.textContent =
+            'No capabilities attached. Select any capability on the left to connect it here, or send the original prompt.';
+          el.nodesLayer.appendChild(hint);
+          updateEdgesOnly();
+          if (options.autoLayout) requestAnimationFrame(() => fitGraphToView());
+          return;
+        }
+
+        // 2. Selected Capability Nodes
+        selectedCaps.forEach((node) => {
+          const pos = state.nodePositions.get(node.id) || { x: -118, y: 148 };
+          const currentInstruction = state.editedInstructions.get(node.capabilityId) ?? node.instruction ?? '';
+          const kindLabel = KIND_LABELS[node.kind] || node.kind;
+
+          const nodeDiv = document.createElement('div');
+          nodeDiv.className = `graph-node kind-${node.kind}`;
+          nodeDiv.dataset.kind = node.kind;
+          nodeDiv.dataset.enforceable = String(Boolean(node.enforceable));
+          nodeDiv.style.left = `${pos.x}px`;
+          nodeDiv.style.top = `${pos.y}px`;
+          nodeDiv.innerHTML = `
+            <div class="node-header" tabindex="0">
+              <span class="node-title-wrap">
+                <span class="kind-dot dot-${node.kind}"></span>
+                <span class="node-title">${escapeHtml(node.label)}</span>
+              </span>
+              <span style="display:flex;align-items:center;gap:4px;">
+                <span class="node-kind-label">${kindLabel}</span>
+                <button type="button" class="node-remove" aria-label="Remove ${escapeHtml(node.label)}">×</button>
+              </span>
+            </div>
+            <textarea class="node-instruction" rows="2" aria-label="Instruction for ${escapeHtml(node.label)}">${escapeHtml(currentInstruction)}</textarea>
+            <div class="node-meta">
+              <span>${node.enforceable ? 'Enforceable MCP' : 'Advisory'}</span>
+              <span>${node.recommended ? '★ Recommended' : 'Selected'}</span>
+            </div>
+          `;
+          attachTooltip(nodeDiv.querySelector('.node-header'), () => buildCapabilityTooltip(node), 'top');
+
+          nodeDiv.querySelector('.node-remove').addEventListener('click', () => {
+            node.selected = false;
+            state.nodePositions.delete(node.id);
+            invalidateApproval('capability removed from graph');
+            renderDropdowns();
+            renderGraph({ autoLayout: false });
+            syncPreviewRealtime();
+          });
+
+          const ta = nodeDiv.querySelector('textarea');
+          ta.addEventListener('pointerdown', (e) => e.stopPropagation());
+          ta.addEventListener('input', (e) => {
+            autoGrow(ta);
+            node.instruction = e.target.value;
+            state.editedInstructions.set(node.capabilityId, e.target.value);
+            invalidateApproval('node instruction edited');
+            syncPreviewRealtime();
+            updateEdgesOnly();
+          });
+
+          el.nodesLayer.appendChild(nodeDiv);
+          state.nodeElements.set(node.id, nodeDiv);
+          autoGrow(ta);
+          makeNodeDraggable(nodeDiv, node.id);
+        });
+
+        requestAnimationFrame(() => {
+          updateEdgesOnly();
+          if (options.autoLayout) fitGraphToView();
+        });
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // ---- Canvas Panning & Wheel Zoom ----
+      el.canvasPane.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.graph-node') || e.target.closest('.canvas-toolbar')) return;
+        el.canvasPane.classList.add('panning');
+        el.canvasPane.setPointerCapture(e.pointerId);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origPanX = state.panX;
+        const origPanY = state.panY;
+
+        const onMove = (ev) => {
+          state.panX = Math.round(origPanX + (ev.clientX - startX));
+          state.panY = Math.round(origPanY + (ev.clientY - startY));
+          applyCanvasTransform();
+        };
+
+        const onUp = () => {
+          el.canvasPane.classList.remove('panning');
+          el.canvasPane.removeEventListener('pointermove', onMove);
+          el.canvasPane.removeEventListener('pointerup', onUp);
+        };
+
+        el.canvasPane.addEventListener('pointermove', onMove);
+        el.canvasPane.addEventListener('pointerup', onUp);
+      });
+
+      el.canvasPane.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.08 : -0.08;
+          zoomAroundCenter(state.zoom + delta);
+        } else if (!e.target.closest('textarea')) {
+          e.preventDefault();
+          state.panX = Math.round(state.panX - e.deltaX);
+          state.panY = Math.round(state.panY - e.deltaY);
+          applyCanvasTransform();
+        }
+      }, { passive: false });
+
+      // ---- Toolbar, Drawer & Action Listeners ----
+      el.toggleLeftBtn.addEventListener('click', () => {
+        state.leftCollapsed = !state.leftCollapsed;
+        syncDrawers();
+      });
+
+      el.toggleRightBtn.addEventListener('click', () => {
+        state.rightCollapsed = !state.rightCollapsed;
+        syncDrawers();
+      });
+
+      el.expandRightBtn.addEventListener('click', () => {
+        state.rightExpanded = !state.rightExpanded;
+        el.drawerRight.style.width = '';
+        syncDrawers();
+      });
+
+      attachResizer(el.resizerLeft, el.drawerLeft, 'left');
+      attachResizer(el.resizerRight, el.drawerRight, 'right');
+
+      el.zoomOutBtn.addEventListener('click', () => zoomAroundCenter(state.zoom - 0.1));
+      el.zoomInBtn.addEventListener('click', () => zoomAroundCenter(state.zoom + 0.1));
+      el.alignBtn.addEventListener('click', () => {
+        renderGraph({ autoLayout: true });
+        setStatus('Graph nodes aligned.');
+      });
+      el.fitViewBtn.addEventListener('click', () => fitGraphToView());
+
+      el.previewBox.addEventListener('input', () => {
+        setManualDirty(true);
+        state.dispatched = false;
+        invalidateApproval('final prompt edited');
+        setStatus('Manual edits active. Click Approve to lock exact text before dispatching.');
+      });
+
+      el.regenerateBtn.addEventListener('click', () => {
+        if (!state.payload) return;
+        const selectedNodes = state.payload.graph.nodes
+          .filter((n) => n.type === 'capability' && n.selected)
+          .map((n) => ({
+            ...n,
+            instruction: state.editedInstructions.get(n.capabilityId) ?? n.instruction,
+          }));
+        const generated = compileLocally(el.promptInput.value, selectedNodes);
+        if (state.manualPromptDirty) {
+          promptOverwriteConfirmation(
+            generated.compiledPrompt,
+            'Regenerate from graph? This will overwrite your manual edits to the final prompt.'
+          );
+        } else {
+          invalidateApproval('preview regenerated');
+          syncPreviewRealtime({ forceOverwrite: true });
+          setStatus('Preview regenerated from current graph.');
+        }
+      });
+
+      el.keepManualBtn.addEventListener('click', () => {
+        el.overwriteBanner.classList.remove('visible');
+        setStatus('Kept your manual edits to the final prompt.');
+      });
+
+      el.confirmOverwriteBtn.addEventListener('click', () => {
+        if (state.pendingGeneratedPrompt !== null) {
+          el.previewBox.value = state.pendingGeneratedPrompt;
+        }
+        setManualDirty(false);
+        invalidateApproval('preview overwritten');
+        setStatus('Preview overwritten with regenerated prompt.');
+      });
+
+      el.promptInput.addEventListener('input', () => {
+        const rootText = document.getElementById('root-prompt-text');
+        if (rootText) rootText.textContent = el.promptInput.value.trim() || '(empty prompt)';
+        invalidateApproval('original prompt changed');
+        syncPreviewRealtime();
+        updateEdgesOnly();
+      });
+
+      window.addEventListener('resize', () => {
+        if (window.innerWidth < 740 && !state.leftCollapsed && !state.rightCollapsed) {
+          state.leftCollapsed = true;
+          syncDrawers();
+        } else {
+          requestAnimationFrame(() => fitGraphToView());
+        }
+      });
+
+      el.reanalyzeBtn.addEventListener('click', () => {
+        state.dispatched = false;
+        invalidateApproval('re-analyzing prompt');
+        callDiscover(el.promptInput.value.trim());
+      });
+
+      el.cancelBtn.addEventListener('click', async () => {
+        state.approved = false;
+        state.approvedText = null;
+        resetOriginalConfirm();
+        syncApprovalUI();
+        if (state.mode === 'mcp-app' && state.hostCapabilities?.updateModelContext) {
+          try {
+            await rpcRequest('ui/update-model-context', { content: [] });
+          } catch {
+            // Ignore if host does not support clearing context on this surface
+          }
+        }
+        setStatus('Composition cancelled. No prompt was dispatched.');
+      });
+
+      el.sendOriginalBtn.addEventListener('click', async () => {
+        if (state.dispatched) return;
+        const originalPrompt = el.promptInput.value.trim();
+        if (!originalPrompt) return;
+
+        if (!state.confirmOriginalPending) {
+          state.confirmOriginalPending = true;
+          el.sendOriginalBtn.textContent = 'Confirm Send Original';
+          setStatus('Click "Confirm Send Original" to authorize sending the unmodified prompt.');
+          return;
+        }
+
+        state.dispatched = true;
+        state.approved = false;
+        state.approvedText = null;
+        resetOriginalConfirm();
+        syncApprovalUI();
+
+        if (state.mode === 'mcp-app') {
+          await rpcRequest('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: originalPrompt }],
+          });
+          setStatus('Original prompt dispatched once into the active session.', true);
+        } else {
+          const res = await fetch('/api/dispatch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ compiledPrompt: originalPrompt, mode: 'original' }),
+          }).then((r) => r.json());
+          setStatus(`Original prompt recorded locally (preview). Dispatch ID: ${res.dispatchId}`, true);
+        }
+      });
+
+      // 1. APPROVE: Lock exact finalized prompt without executing
+      el.approveBtn.addEventListener('click', () => {
+        if (state.dispatched) return;
+        const exactText = el.previewBox.value;
+        if (!exactText || !exactText.trim()) {
+          setStatus('Cannot approve an empty prompt.');
+          return;
+        }
+        state.approved = true;
+        state.approvedText = exactText;
+        resetOriginalConfirm();
+        syncApprovalUI();
+        setStatus('Prompt approved and locked. Click Dispatch to execute, or Edit to modify.', true);
+      });
+
+      // 2. EDIT: Unlock prompt & invalidate approval
+      el.editBtn.addEventListener('click', () => {
+        if (state.dispatched) return;
+        invalidateApproval('user clicked Edit');
+        if (state.rightCollapsed) {
+          state.rightCollapsed = false;
+          syncDrawers();
+        }
+        el.previewBox.focus();
+        setStatus('Approval cleared. Editing enabled — click Approve when ready.');
+      });
+
+      // 3. DISPATCH: Send exact approved text once
+      el.dispatchBtn.addEventListener('click', async () => {
+        if (!state.approved || !state.approvedText || state.dispatched) return;
+        const exactApprovedText = state.approvedText;
+        state.dispatched = true;
+        syncApprovalUI();
+
+        if (state.mode === 'mcp-app') {
+          await rpcRequest('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: exactApprovedText }],
+          });
+          setStatus('Approved prompt dispatched once into the active session.', true);
+        } else {
+          const res = await fetch('/api/dispatch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ compiledPrompt: exactApprovedText, manuallyEdited: state.manualPromptDirty }),
+          }).then((r) => r.json());
+          setStatus(`Approved prompt recorded locally (preview). Dispatch ID: ${res.dispatchId}`, true);
+        }
+      });
+
+      // ---- Boot ----
+      async function boot() {
+        wireControlTooltips();
+        // Optional preview theme override (?theme=light|dark or #theme=light|dark); otherwise follows prefers-color-scheme
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const urlTheme = new URLSearchParams(window.location.search).get('theme') || hashParams.get('theme');
+        if (urlTheme === 'light' || urlTheme === 'dark') {
+          document.documentElement.setAttribute('data-theme', urlTheme);
+        }
+
+        // Auto-collapse left drawer on compact side panes so canvas stays spacious
+        if (window.innerWidth < 740) {
+          state.leftCollapsed = true;
+          syncDrawers();
+        }
+
+        if (state.mode === 'mcp-app') {
+          el.hostBadge.textContent = 'Antigravity';
+          try {
+            const initRes = await rpcRequest('ui/initialize', {
+              appInfo: { name: 'dispatch-composer', version: '1.1.0' },
+              appCapabilities: {},
+              protocolVersion: '2026-01-26',
+            });
+            state.hostCapabilities = initRes?.hostCapabilities || {};
+            applyHostContext(initRes?.hostContext);
+            rpcNotify('ui/notifications/initialized', {});
+            reportInlineHeight();
+          } catch (err) {
+            setStatus(`MCP App handshake warning: ${err.message}`);
+          }
+        } else {
+          el.hostBadge.textContent = 'Preview';
+          await callDiscover(el.promptInput.value.trim());
+        }
+      }
+
+      // Live OS theme switching listener
+      const themeMedia = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+      if (themeMedia && typeof themeMedia.addEventListener === 'function') {
+        themeMedia.addEventListener('change', () => {
+          requestAnimationFrame(() => updateEdgesOnly());
+        });
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

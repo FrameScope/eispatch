@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "eispatch-composer": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/../../../adapters/antigravity/mcp-server.mjs"
+      ]
+    }
+  }
+}
