@@ -574,6 +574,71 @@
       border-color: rgba(185, 140, 114, 0.35);
     }
 
+    .graph-node.task-node {
+      width: 268px;
+      border-color: var(--border-hover);
+    }
+    .graph-node.task-node.active-task {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(185, 140, 114, 0.35), var(--shadow-node);
+    }
+
+    .task-title-input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 2px 4px;
+    }
+    .task-title-input:hover { border-color: var(--border-hairline); }
+    .task-title-input:focus {
+      border-color: var(--accent);
+      background: var(--bg-canvas);
+      outline: none;
+    }
+
+    .task-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .task-actions button {
+      padding: 1px 5px;
+      font-size: 10.5px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+    }
+    .task-actions button:hover:not(:disabled) {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+
+    .active-target-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin: 0 4px 8px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(185, 140, 114, 0.3);
+      font-size: 11px;
+      color: var(--text-primary);
+    }
+    .active-target-banner span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .node-header {
       display: flex;
       align-items: center;
@@ -945,6 +1010,7 @@
       <div class="prompt-bar">
         <input id="prompt-input" type="text" value="Create a calculator." aria-label="Original prompt" placeholder="Describe what you want to build..." />
         <button id="reanalyze-btn" type="button" class="sm ghost" data-tip-control="analyze">Analyze</button>
+        <button id="breakdown-btn" type="button" class="sm ghost" data-tip-control="breakdown">Break Down</button>
       </div>
 
       <div class="top-right">
@@ -958,6 +1024,7 @@
         <div class="rail-header">
           <h2 class="rail-label">Capabilities</h2>
         </div>
+        <div id="active-task-banner" class="active-target-banner" style="display:none;"></div>
         <div id="dropdowns-container"></div>
       </aside>
 
@@ -974,6 +1041,7 @@
           <span id="zoom-readout" class="zoom-readout">100%</span>
           <button id="zoom-in-btn" type="button" aria-label="Zoom in">+</button>
           <span class="toolbar-sep" aria-hidden="true"></span>
+          <button id="add-task-btn" type="button" style="display:none;" aria-label="Add manual task section" data-tip-control="addTask">+ Task</button>
           <button id="align-btn" type="button" aria-label="Auto-align nodes" data-tip-control="align">Align</button>
           <button id="fit-view-btn" type="button" aria-label="Fit graph to view" data-tip-control="fit">Fit</button>
         </div>
@@ -1088,6 +1156,12 @@
         rightCollapsed: false,
         rightExpanded: false,
 
+        // Hierarchical prompt breakdown state (empty = Simple Mode)
+        tasks: [],
+        activeTaskId: null,
+        taskCapInstructions: new Map(), // `${taskId}::${capabilityId}` -> string
+        nextTaskSeq: 1,
+
         searchByKind: { mcp: '', skill: '', plugin: '', subagent: '' },
         collapsedByKind: { mcp: false, skill: false, plugin: true, subagent: false },
         editedInstructions: new Map(),
@@ -1100,6 +1174,9 @@
         statsBadge: document.getElementById('stats-badge'),
         promptInput: document.getElementById('prompt-input'),
         reanalyzeBtn: document.getElementById('reanalyze-btn'),
+        breakdownBtn: document.getElementById('breakdown-btn'),
+        addTaskBtn: document.getElementById('add-task-btn'),
+        activeTaskBanner: document.getElementById('active-task-banner'),
         toggleLeftBtn: document.getElementById('toggle-left-btn'),
         toggleRightBtn: document.getElementById('toggle-right-btn'),
         drawerLeft: document.getElementById('drawer-left'),
@@ -1181,6 +1258,16 @@
           title: 'Analyze Prompt',
           body: 'Re-scan installed capabilities and refresh recommendations for your current prompt.',
           bodyNe: 'तपाईंको हालको प्रम्प्टका लागि सान्दर्भिक क्षमताहरू पुनः सिफारिस गर्नुहोस्।',
+        },
+        breakdown: {
+          title: 'Break Down Prompt',
+          body: 'Optionally split a complex prompt into editable task sections so each task can have its own capabilities and instructions.',
+          bodyNe: 'जटिल प्रम्प्टलाई सम्पादन गर्न मिल्ने कार्य खण्डहरूमा विभाजन गर्नुहोस् र प्रत्येक कार्यका लागि छुट्टाछुट्टै क्षमता तोक्नुहोस्।',
+        },
+        addTask: {
+          title: 'Add Task Section',
+          body: 'Create a new manual task section connected to the original prompt.',
+          bodyNe: 'मूल प्रम्प्टसँग जोडिएको नयाँ म्यानुअल कार्य खण्ड थप्नुहोस्।',
         },
         align: {
           title: 'Align Graph',
@@ -1565,9 +1652,10 @@
         }
       });
 
-      // ---- Real-Time Compilation ----
-      function compileLocally(prompt, selectedNodes) {
+      // ---- Real-Time Compilation (Simple Mode & Hierarchical Task Breakdown) ----
+      function compileLocally(prompt, selectedNodes, tasks = []) {
         const cleanPrompt = String(prompt || '').trim();
+        const hasTasks = Array.isArray(tasks) && tasks.length > 0;
         const lines = [
           '<!-- DISPATCH_COMPILED_PROMPT v1.0 -->',
           '## Objective',
@@ -1575,11 +1663,58 @@
           '',
         ];
 
-        if (selectedNodes.length > 0) {
+        let totalSelected = 0;
+        let enforceableCount = 0;
+        let mcpCount = 0;
+
+        if (hasTasks) {
+          lines.push('## Task Breakdown & Assigned Capabilities');
+          lines.push('Execute the following user-approved task sections in order, applying each section’s assigned capabilities:');
+          lines.push('');
+
+          tasks.forEach((task, tIdx) => {
+            const title = String(task.title || `Task ${tIdx + 1}`).trim();
+            const taskPrompt = String(task.prompt || '').trim();
+            lines.push(`### ${tIdx + 1}. ${title}`);
+            if (taskPrompt && taskPrompt !== title) {
+              lines.push(`- Task focus: ${taskPrompt}`);
+            }
+
+            const taskCaps = Array.isArray(task.capabilities) ? task.capabilities : [];
+            if (taskCaps.length > 0) {
+              taskCaps.forEach((node, cIdx) => {
+                totalSelected++;
+                if (node.kind === 'mcp') mcpCount++;
+                if (node.enforceable === true) enforceableCount++;
+                const tag = KIND_LABELS[node.kind] || String(node.kind || 'capability').toUpperCase();
+                const enforcementLabel = node.enforceable === true
+                  ? 'host-enforced tool scope'
+                  : 'advisory guidance';
+                lines.push(`  ${cIdx + 1}. **[${tag}] \`${node.label}\`** *(${enforcementLabel})*`);
+                const key = `${task.id}::${node.capabilityId}`;
+                const inst = (state.taskCapInstructions.get(key) ?? node.instruction ?? '').trim();
+                if (inst) lines.push(`     - Instruction: ${inst}`);
+                if (Array.isArray(node.tools) && node.tools.length > 0) {
+                  lines.push(
+                    `     - Scoped Tools: ${node.tools.slice(0, 8).map((t) => `\`${t}\``).join(', ')}${
+                      node.tools.length > 8 ? ` (+${node.tools.length - 8} more)` : ''
+                    }`
+                  );
+                }
+              });
+            } else {
+              lines.push('- Capabilities: Default host tools only.');
+            }
+            lines.push('');
+          });
+        } else if (selectedNodes.length > 0) {
           lines.push('## Approved Capabilities & Node Instructions');
           lines.push('Use the following user-approved capabilities in support of the objective above:');
           lines.push('');
           selectedNodes.forEach((node, index) => {
+            totalSelected++;
+            if (node.kind === 'mcp') mcpCount++;
+            if (node.enforceable === true) enforceableCount++;
             const tag = KIND_LABELS[node.kind] || String(node.kind || 'capability').toUpperCase();
             const enforcementLabel = node.enforceable === true
               ? 'host-enforced tool scope'
@@ -1605,15 +1740,14 @@
         lines.push('## Execution Guardrail');
         lines.push('This prompt was explicitly reviewed and approved by the user in EISPATCH. Proceed with execution.');
 
-        const enforceableCount = selectedNodes.filter((n) => n.enforceable === true).length;
-        const mcpCount = selectedNodes.filter((n) => n.kind === 'mcp').length;
         return {
           compiledPrompt: lines.join('\n'),
           summary: {
-            selectedCount: selectedNodes.length,
+            taskCount: hasTasks ? tasks.length : 0,
+            selectedCount: totalSelected,
             mcpCount,
             enforceableCount,
-            advisoryCount: selectedNodes.length - enforceableCount,
+            advisoryCount: totalSelected - enforceableCount,
           },
         };
       }
@@ -1628,13 +1762,14 @@
             instruction: state.editedInstructions.get(n.capabilityId) ?? n.instruction,
           }));
 
-        const generated = compileLocally(el.promptInput.value, selectedNodes);
+        const generated = compileLocally(el.promptInput.value, selectedNodes, state.tasks);
         state.compiled = generated;
 
         const s = generated.summary;
+        const taskPrefix = s.taskCount > 0 ? `${s.taskCount} tasks · ` : '';
         el.controlSummary.textContent = s.enforceableCount > 0
-          ? `${s.selectedCount} selected · ${s.enforceableCount} enforced · ${s.advisoryCount} advisory`
-          : `${s.selectedCount} selected · ${s.mcpCount} MCP · ${s.advisoryCount} advisory`;
+          ? `${taskPrefix}${s.selectedCount} selected · ${s.enforceableCount} enforced · ${s.advisoryCount} advisory`
+          : `${taskPrefix}${s.selectedCount} selected · ${s.mcpCount} MCP · ${s.advisoryCount} advisory`;
 
         if (state.manualPromptDirty && !forceOverwrite) {
           promptOverwriteConfirmation(
@@ -1672,6 +1807,9 @@
         state.approved = false;
         state.approvedText = null;
         state.nodePositions.clear();
+        state.tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
+        state.activeTaskId = state.tasks.length > 0 ? state.tasks[0].id : null;
+        state.nextTaskSeq = state.tasks.length + 1;
         resetOriginalConfirm();
         syncApprovalUI();
         el.promptInput.value = payload.prompt || '';
@@ -1684,14 +1822,231 @@
 
         const capCount = payload.graph.nodes.filter((n) => n.type === 'capability').length;
         el.statsBadge.textContent = `${capCount} capabilities`;
+        syncTaskControlsUI();
         renderDropdowns();
         renderGraph({ autoLayout: true });
         syncPreviewRealtime({ forceOverwrite: !options.preserveManual });
         reportInlineHeight();
-        setStatus('Drag nodes or pan canvas · Approve to lock · Dispatch to run.');
+        setStatus(
+          state.tasks.length > 0
+            ? `Broken down into ${state.tasks.length} task sections. Click any task to assign capabilities.`
+            : 'Drag nodes or pan canvas · Approve to lock · Dispatch to run.'
+        );
       }
 
-      // ---- 4 Compact Searchable Multi-Select Sections ----
+      // ---- Task Breakdown Helpers (Add, Reorder, Merge, Remove, Local Fallback) ----
+      function getActiveTask() {
+        if (state.tasks.length === 0) return null;
+        return state.tasks.find((t) => t.id === state.activeTaskId) || state.tasks[0];
+      }
+
+      function syncTaskControlsUI() {
+        const hasTasks = state.tasks.length > 0;
+        el.addTaskBtn.style.display = hasTasks ? 'inline-flex' : 'none';
+        el.breakdownBtn.classList.toggle('active', hasTasks);
+
+        if (hasTasks) {
+          const active = getActiveTask();
+          state.activeTaskId = active.id;
+          el.activeTaskBanner.style.display = 'flex';
+          el.activeTaskBanner.innerHTML = `
+            <span title="Selected capabilities apply to this task">Task: <strong>${escapeHtml(active.title)}</strong></span>
+            <button type="button" id="exit-breakdown-btn" class="sm ghost">Simple</button>
+          `;
+          el.activeTaskBanner.querySelector('#exit-breakdown-btn').addEventListener('click', () => {
+            state.tasks = [];
+            state.activeTaskId = null;
+            state.nodePositions.clear();
+            invalidateApproval('returned to simple prompt view');
+            syncTaskControlsUI();
+            renderDropdowns();
+            renderGraph({ autoLayout: true });
+            syncPreviewRealtime();
+            setStatus('Switched back to simple single-prompt view.');
+          });
+        } else {
+          el.activeTaskBanner.style.display = 'none';
+          el.activeTaskBanner.innerHTML = '';
+        }
+      }
+
+      function splitPromptLocally(prompt) {
+        const clean = String(prompt || '').trim();
+        if (!clean) return [];
+        const lines = clean
+          .split(/\r?\n+/)
+          .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+          .filter(Boolean);
+        let parts = [];
+        if (lines.length >= 2) {
+          parts = lines;
+        } else {
+          const clauses = clean
+            .split(/(?:\s*;\s*|\s*,\s+(?:and|then)\s+|\s+(?:and then|then|and|र|अनि|तथा)\s+|\s*,\s+)/iu)
+            .map((p) => p.replace(/^[,\s।.]+|[,\s।.]+$/g, '').trim())
+            .filter((p) => p.length >= 3);
+          parts = clauses.length >= 2
+            ? clauses
+            : [
+                `Design & implement core functionality for: ${clean}`,
+                `Verify behavior, edge cases, and polish for: ${clean}`,
+              ];
+        }
+        const allCaps = (state.payload?.graph?.nodes || []).filter((n) => n.type === 'capability');
+        const defaultRecs = allCaps.filter((n) => n.recommended).slice(0, 2);
+
+        return parts.slice(0, 6).map((part, idx) => {
+          const id = `task-${state.nextTaskSeq++}`;
+          const words = part.split(/\s+/).slice(0, 5).join(' ');
+          const title = words.length > 34 ? `${words.slice(0, 33).trim()}…` : words;
+          const caps = defaultRecs.map((c, cIdx) => ({
+            instanceId: `node:${id}:cap:${c.capabilityId}`,
+            capabilityId: c.capabilityId,
+            kind: c.kind,
+            label: c.label,
+            description: c.description,
+            source: c.source,
+            tools: c.tools || [],
+            enforceable: c.enforceable === true,
+            recommended: true,
+            instruction: `Apply ${c.label} for task "${title}": ${part}`,
+            order: cIdx + 1,
+          }));
+          return {
+            id,
+            title: title.charAt(0).toUpperCase() + title.slice(1),
+            prompt: part,
+            order: idx + 1,
+            recommendedIds: caps.map((c) => c.capabilityId),
+            capabilities: caps,
+          };
+        });
+      }
+
+      async function triggerPromptBreakdown() {
+        const prompt = el.promptInput.value.trim();
+        if (!prompt) return;
+        invalidateApproval('prompt broken down into tasks');
+        setStatus('Breaking prompt down into editable task sections...');
+
+        if (state.mode === 'mcp-app') {
+          try {
+            const res = await rpcRequest('tools/call', {
+              name: 'dispatch_breakdown',
+              arguments: { prompt },
+            });
+            if (res?.structuredContent?.tasks) {
+              state.tasks = res.structuredContent.tasks;
+            } else {
+              state.tasks = splitPromptLocally(prompt);
+            }
+          } catch {
+            state.tasks = splitPromptLocally(prompt);
+          }
+        } else {
+          state.tasks = splitPromptLocally(prompt);
+        }
+
+        state.activeTaskId = state.tasks[0]?.id || null;
+        state.nextTaskSeq = state.tasks.length + 1;
+        state.nodePositions.clear();
+        syncTaskControlsUI();
+        renderDropdowns();
+        renderGraph({ autoLayout: true });
+        syncPreviewRealtime();
+        setStatus(`Created ${state.tasks.length} task sections. Click a task to assign capabilities independently.`);
+      }
+
+      function addManualTask() {
+        const id = `task-${state.nextTaskSeq++}`;
+        const idx = state.tasks.length + 1;
+        state.tasks.push({
+          id,
+          title: `Task ${idx}`,
+          prompt: `Describe subtask ${idx}...`,
+          order: idx,
+          recommendedIds: [],
+          capabilities: [],
+        });
+        state.activeTaskId = id;
+        invalidateApproval('task section added');
+        syncTaskControlsUI();
+        renderDropdowns();
+        renderGraph({ autoLayout: true });
+        syncPreviewRealtime();
+        setStatus(`Added Task ${idx}.`);
+      }
+
+      function moveTask(idx, delta) {
+        const target = idx + delta;
+        if (target < 0 || target >= state.tasks.length) return;
+        const [item] = state.tasks.splice(idx, 1);
+        state.tasks.splice(target, 0, item);
+        state.tasks.forEach((t, i) => { t.order = i + 1; });
+        invalidateApproval('task order changed');
+        renderGraph({ autoLayout: true });
+        syncPreviewRealtime();
+      }
+
+      function mergeTaskIntoPrev(idx) {
+        if (idx <= 0 || idx >= state.tasks.length) return;
+        const prev = state.tasks[idx - 1];
+        const curr = state.tasks[idx];
+        prev.prompt = `${prev.prompt}; ${curr.prompt}`;
+        const existingIds = new Set(prev.capabilities.map((c) => c.capabilityId));
+        for (const cap of curr.capabilities) {
+          if (!existingIds.has(cap.capabilityId)) {
+            const oldKey = `${curr.id}::${cap.capabilityId}`;
+            const newKey = `${prev.id}::${cap.capabilityId}`;
+            const savedInst = state.taskCapInstructions.get(oldKey) ?? cap.instruction;
+            state.taskCapInstructions.set(newKey, savedInst);
+            prev.capabilities.push({
+              ...cap,
+              instanceId: `node:${prev.id}:cap:${cap.capabilityId}`,
+              instruction: savedInst,
+            });
+          }
+        }
+        state.tasks.splice(idx, 1);
+        state.tasks.forEach((t, i) => { t.order = i + 1; });
+        state.activeTaskId = prev.id;
+        invalidateApproval('tasks merged');
+        syncTaskControlsUI();
+        renderDropdowns();
+        renderGraph({ autoLayout: true });
+        syncPreviewRealtime();
+        setStatus(`Merged "${curr.title}" into "${prev.title}".`);
+      }
+
+      function removeTask(idx) {
+        const [removed] = state.tasks.splice(idx, 1);
+        state.tasks.forEach((t, i) => { t.order = i + 1; });
+        state.activeTaskId = state.tasks[0]?.id || null;
+        invalidateApproval('task section removed');
+        syncTaskControlsUI();
+        renderDropdowns();
+        renderGraph({ autoLayout: true });
+        syncPreviewRealtime();
+        setStatus(
+          state.tasks.length > 0
+            ? `Removed "${removed.title}".`
+            : 'All task sections removed; returned to simple prompt mode.'
+        );
+      }
+
+      // ---- 4 Compact Searchable Multi-Select Sections (Simple or Active-Task Scoped) ----
+      function isCapabilitySelectedInCurrentContext(node) {
+        const activeTask = getActiveTask();
+        if (!activeTask) return Boolean(node.selected);
+        return activeTask.capabilities.some((c) => c.capabilityId === node.capabilityId);
+      }
+
+      function isCapabilityRecommendedInCurrentContext(node) {
+        const activeTask = getActiveTask();
+        if (!activeTask) return Boolean(node.recommended);
+        return Array.isArray(activeTask.recommendedIds) && activeTask.recommendedIds.includes(node.capabilityId);
+      }
+
       function renderDropdowns() {
         if (!state.payload) return;
         const allCaps = state.payload.graph.nodes.filter((n) => n.type === 'capability');
@@ -1699,7 +2054,7 @@
 
         CATEGORIES.forEach((cat) => {
           const catCaps = allCaps.filter((c) => c.kind === cat.kind);
-          const selectedCount = catCaps.filter((c) => c.selected).length;
+          const selectedCount = catCaps.filter((c) => isCapabilitySelectedInCurrentContext(c)).length;
           const isCollapsed = Boolean(state.collapsedByKind[cat.kind]);
 
           const group = document.createElement('div');
@@ -1760,8 +2115,12 @@
             return hay.includes(query);
           })
           .sort((a, b) => {
-            if (Boolean(b.selected) !== Boolean(a.selected)) return b.selected ? 1 : -1;
-            if (Boolean(b.recommended) !== Boolean(a.recommended)) return b.recommended ? 1 : -1;
+            const aSel = isCapabilitySelectedInCurrentContext(a);
+            const bSel = isCapabilitySelectedInCurrentContext(b);
+            if (bSel !== aSel) return bSel ? 1 : -1;
+            const aRec = isCapabilityRecommendedInCurrentContext(a);
+            const bRec = isCapabilityRecommendedInCurrentContext(b);
+            if (bRec !== aRec) return bRec ? 1 : -1;
             if (b.score !== a.score) return b.score - a.score;
             return a.label.localeCompare(b.label);
           });
@@ -1773,19 +2132,51 @@
         }
 
         items.forEach((node) => {
+          const isSel = isCapabilitySelectedInCurrentContext(node);
+          const isRec = isCapabilityRecommendedInCurrentContext(node);
           const item = document.createElement('label');
-          item.className = `cap-option ${node.selected ? 'selected' : ''}`;
+          item.className = `cap-option ${isSel ? 'selected' : ''}`;
           item.innerHTML = `
             <span class="cap-name">
-              <input type="checkbox" ${node.selected ? 'checked' : ''} />
+              <input type="checkbox" ${isSel ? 'checked' : ''} />
               <span>${escapeHtml(node.label)}</span>
             </span>
-            ${node.recommended ? '<span class="rec-star" aria-label="Recommended">★</span>' : ''}
+            ${isRec ? '<span class="rec-star" aria-label="Recommended">★</span>' : ''}
           `;
           attachTooltip(item, () => buildCapabilityTooltip(node), 'right');
           item.querySelector('input').addEventListener('change', (e) => {
             hideTooltip();
-            node.selected = e.target.checked;
+            const checked = e.target.checked;
+            const activeTask = getActiveTask();
+            if (activeTask) {
+              if (checked) {
+                if (!activeTask.capabilities.some((c) => c.capabilityId === node.capabilityId)) {
+                  const key = `${activeTask.id}::${node.capabilityId}`;
+                  const defaultInst = state.taskCapInstructions.get(key)
+                    || `Use ${node.label} for "${activeTask.title}".`;
+                  activeTask.capabilities.push({
+                    instanceId: `node:${activeTask.id}:cap:${node.capabilityId}`,
+                    capabilityId: node.capabilityId,
+                    kind: node.kind,
+                    label: node.label,
+                    description: node.description,
+                    source: node.source,
+                    tools: node.tools || [],
+                    enforceable: node.enforceable === true,
+                    recommended: isRec,
+                    instruction: defaultInst,
+                    order: activeTask.capabilities.length + 1,
+                  });
+                }
+              } else {
+                activeTask.capabilities = activeTask.capabilities.filter(
+                  (c) => c.capabilityId !== node.capabilityId
+                );
+                state.nodePositions.delete(`node:${activeTask.id}:cap:${node.capabilityId}`);
+              }
+            } else {
+              node.selected = checked;
+            }
             state.dispatched = false;
             invalidateApproval('capability selection changed');
             renderDropdowns();
@@ -1802,7 +2193,35 @@
         textarea.style.height = `${Math.max(40, textarea.scrollHeight)}px`;
       }
 
-      // ---- Live Anchored SVG Connections ----
+      // ---- Live Anchored SVG Connections (2-Tier Simple OR 3-Tier Hierarchical) ----
+      function drawEdge(fromEl, fromPos, toEl, toPos, color, dashed) {
+        const startX = fromPos.x + (fromEl.offsetWidth || 260) / 2;
+        const startY = fromPos.y + (fromEl.offsetHeight || 72);
+        const endX = toPos.x + (toEl.offsetWidth || 236) / 2;
+        const endY = toPos.y;
+        const dy = Math.max(36, Math.abs(endY - startY) * 0.5);
+
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute(
+          'd',
+          `M ${startX} ${startY} C ${startX} ${startY + dy}, ${endX} ${endY - dy}, ${endX} ${endY}`
+        );
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', color);
+        path.setAttribute('stroke-opacity', '0.42');
+        path.setAttribute('stroke-width', '1.35');
+        if (dashed) path.setAttribute('stroke-dasharray', '4,4');
+        el.edgesSvg.appendChild(path);
+
+        const targetDot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        targetDot.setAttribute('cx', String(endX));
+        targetDot.setAttribute('cy', String(endY));
+        targetDot.setAttribute('r', '2.5');
+        targetDot.setAttribute('fill', color);
+        targetDot.setAttribute('fill-opacity', '0.7');
+        el.edgesSvg.appendChild(targetDot);
+      }
+
       function updateEdgesOnly() {
         el.edgesSvg.innerHTML = '';
         const rootId = 'node:prompt';
@@ -1810,13 +2229,12 @@
         const rootPos = state.nodePositions.get(rootId);
         if (!rootEl || !rootPos) return;
 
+        const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#B98C72';
+        const childIds = [...state.nodeElements.keys()].filter((id) => id !== rootId);
+        if (childIds.length === 0) return;
+
         const rootAnchorX = rootPos.x + (rootEl.offsetWidth || 310) / 2;
         const rootAnchorY = rootPos.y + (rootEl.offsetHeight || 72);
-
-        const capIds = [...state.nodeElements.keys()].filter((id) => id !== rootId);
-        if (capIds.length === 0) return;
-
-        const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#B98C72';
         const rootDot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
         rootDot.setAttribute('cx', String(rootAnchorX));
         rootDot.setAttribute('cy', String(rootAnchorY));
@@ -1825,37 +2243,31 @@
         rootDot.setAttribute('fill-opacity', '0.75');
         el.edgesSvg.appendChild(rootDot);
 
-        for (const id of capIds) {
+        if (state.tasks.length > 0) {
+          for (const task of state.tasks) {
+            const taskNodeId = `node:task:${task.id}`;
+            const taskEl = state.nodeElements.get(taskNodeId);
+            const taskPos = state.nodePositions.get(taskNodeId);
+            if (!taskEl || !taskPos) continue;
+            drawEdge(rootEl, rootPos, taskEl, taskPos, accentColor, false);
+
+            for (const cap of task.capabilities) {
+              const capEl = state.nodeElements.get(cap.instanceId);
+              const capPos = state.nodePositions.get(cap.instanceId);
+              if (!capEl || !capPos) continue;
+              drawEdge(taskEl, taskPos, capEl, capPos, getEdgeColor(cap.kind), cap.enforceable !== true);
+            }
+          }
+          return;
+        }
+
+        for (const id of childIds) {
           const nodeEl = state.nodeElements.get(id);
           const pos = state.nodePositions.get(id);
           if (!nodeEl || !pos) continue;
-
           const kind = nodeEl.dataset.kind || 'skill';
           const enforceable = nodeEl.dataset.enforceable === 'true';
-          const targetX = pos.x + (nodeEl.offsetWidth || 236) / 2;
-          const targetY = pos.y;
-          const color = getEdgeColor(kind);
-          const dy = Math.max(42, Math.abs(targetY - rootAnchorY) * 0.5);
-
-          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-          path.setAttribute(
-            'd',
-            `M ${rootAnchorX} ${rootAnchorY} C ${rootAnchorX} ${rootAnchorY + dy}, ${targetX} ${targetY - dy}, ${targetX} ${targetY}`
-          );
-          path.setAttribute('fill', 'none');
-          path.setAttribute('stroke', color);
-          path.setAttribute('stroke-opacity', '0.42');
-          path.setAttribute('stroke-width', '1.35');
-          if (!enforceable) path.setAttribute('stroke-dasharray', '4,4');
-          el.edgesSvg.appendChild(path);
-
-          const targetDot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-          targetDot.setAttribute('cx', String(targetX));
-          targetDot.setAttribute('cy', String(targetY));
-          targetDot.setAttribute('r', '2.5');
-          targetDot.setAttribute('fill', color);
-          targetDot.setAttribute('fill-opacity', '0.7');
-          el.edgesSvg.appendChild(targetDot);
+          drawEdge(rootEl, rootPos, nodeEl, pos, getEdgeColor(kind), !enforceable);
         }
       }
 
@@ -1922,30 +2334,208 @@
         });
       }
 
+      function computeHierarchicalPositions() {
+        const rootWidth = 310;
+        const taskWidth = 268;
+        const capWidth = 236;
+        const colSpacing = 310;
+        const totalW = state.tasks.length * colSpacing;
+        const startCenterX = -Math.round(totalW / 2) + Math.round(colSpacing / 2);
+
+        state.nodePositions.set('node:prompt', { x: -Math.round(rootWidth / 2), y: 0 });
+
+        state.tasks.forEach((task, tIdx) => {
+          const cx = startCenterX + tIdx * colSpacing;
+          state.nodePositions.set(`node:task:${task.id}`, {
+            x: cx - Math.round(taskWidth / 2),
+            y: 138,
+          });
+          task.capabilities.forEach((cap, cIdx) => {
+            state.nodePositions.set(cap.instanceId, {
+              x: cx - Math.round(capWidth / 2),
+              y: 325 + cIdx * 168,
+            });
+          });
+        });
+      }
+
+      function renderHierarchicalNodes(options) {
+        if (options.autoLayout || !state.nodePositions.has('node:prompt')) {
+          computeHierarchicalPositions();
+        } else {
+          // Ensure newly added tasks/capabilities have clean positions
+          state.tasks.forEach((task, tIdx) => {
+            const taskKey = `node:task:${task.id}`;
+            if (!state.nodePositions.has(taskKey)) {
+              state.nodePositions.set(taskKey, { x: -134 + tIdx * 310, y: 138 });
+            }
+            const tPos = state.nodePositions.get(taskKey);
+            task.capabilities.forEach((cap, cIdx) => {
+              if (!state.nodePositions.has(cap.instanceId)) {
+                state.nodePositions.set(cap.instanceId, {
+                  x: tPos.x + 16,
+                  y: tPos.y + 188 + cIdx * 168,
+                });
+              }
+            });
+          });
+        }
+
+        state.tasks.forEach((task, tIdx) => {
+          const taskNodeId = `node:task:${task.id}`;
+          const pos = state.nodePositions.get(taskNodeId) || { x: -134, y: 138 };
+          const isActive = task.id === state.activeTaskId;
+
+          const taskDiv = document.createElement('div');
+          taskDiv.className = `graph-node task-node ${isActive ? 'active-task' : ''}`;
+          taskDiv.style.left = `${pos.x}px`;
+          taskDiv.style.top = `${pos.y}px`;
+          taskDiv.innerHTML = `
+            <div class="node-header">
+              <input type="text" class="task-title-input" value="${escapeHtml(task.title)}" aria-label="Task ${tIdx + 1} title" />
+              <span class="task-actions">
+                <button type="button" data-act="left" ${tIdx === 0 ? 'disabled' : ''} aria-label="Move task left">←</button>
+                <button type="button" data-act="right" ${tIdx === state.tasks.length - 1 ? 'disabled' : ''} aria-label="Move task right">→</button>
+                ${tIdx > 0 ? '<button type="button" data-act="merge" aria-label="Merge with previous task">Merge</button>' : ''}
+                <button type="button" data-act="remove" aria-label="Remove task">×</button>
+              </span>
+            </div>
+            <textarea class="node-instruction" rows="2" aria-label="Task ${tIdx + 1} prompt">${escapeHtml(task.prompt)}</textarea>
+            <div class="node-meta">
+              <span>Task ${tIdx + 1} of ${state.tasks.length}</span>
+              <span>${task.capabilities.length} cap${task.capabilities.length === 1 ? '' : 's'}</span>
+            </div>
+          `;
+
+          taskDiv.addEventListener('click', (e) => {
+            if (e.target.closest('button')) return;
+            if (state.activeTaskId !== task.id) {
+              state.activeTaskId = task.id;
+              syncTaskControlsUI();
+              renderDropdowns();
+              el.nodesLayer.querySelectorAll('.task-node').forEach((n) => n.classList.remove('active-task'));
+              taskDiv.classList.add('active-task');
+            }
+          });
+
+          const titleInput = taskDiv.querySelector('.task-title-input');
+          titleInput.addEventListener('pointerdown', (e) => e.stopPropagation());
+          titleInput.addEventListener('input', (e) => {
+            task.title = e.target.value;
+            invalidateApproval('task renamed');
+            syncTaskControlsUI();
+            syncPreviewRealtime();
+          });
+
+          const ta = taskDiv.querySelector('textarea');
+          ta.addEventListener('pointerdown', (e) => e.stopPropagation());
+          ta.addEventListener('input', (e) => {
+            autoGrow(ta);
+            task.prompt = e.target.value;
+            invalidateApproval('task prompt edited');
+            syncPreviewRealtime();
+            updateEdgesOnly();
+          });
+
+          taskDiv.querySelector('[data-act="left"]')?.addEventListener('click', () => moveTask(tIdx, -1));
+          taskDiv.querySelector('[data-act="right"]')?.addEventListener('click', () => moveTask(tIdx, 1));
+          taskDiv.querySelector('[data-act="merge"]')?.addEventListener('click', () => mergeTaskIntoPrev(tIdx));
+          taskDiv.querySelector('[data-act="remove"]')?.addEventListener('click', () => removeTask(tIdx));
+
+          el.nodesLayer.appendChild(taskDiv);
+          state.nodeElements.set(taskNodeId, taskDiv);
+          autoGrow(ta);
+          makeNodeDraggable(taskDiv, taskNodeId);
+
+          // Render task-scoped capabilities beneath this task
+          task.capabilities.forEach((cap) => {
+            const cPos = state.nodePositions.get(cap.instanceId) || { x: pos.x + 16, y: pos.y + 188 };
+            const key = `${task.id}::${cap.capabilityId}`;
+            const inst = state.taskCapInstructions.get(key) ?? cap.instruction ?? '';
+            const kindLabel = KIND_LABELS[cap.kind] || cap.kind;
+
+            const capDiv = document.createElement('div');
+            capDiv.className = `graph-node kind-${cap.kind}`;
+            capDiv.dataset.kind = cap.kind;
+            capDiv.dataset.enforceable = String(Boolean(cap.enforceable));
+            capDiv.style.left = `${cPos.x}px`;
+            capDiv.style.top = `${cPos.y}px`;
+            capDiv.innerHTML = `
+              <div class="node-header" tabindex="0">
+                <span class="node-title-wrap">
+                  <span class="kind-dot dot-${cap.kind}"></span>
+                  <span class="node-title">${escapeHtml(cap.label)}</span>
+                </span>
+                <span style="display:flex;align-items:center;gap:4px;">
+                  <span class="node-kind-label">${kindLabel}</span>
+                  <button type="button" class="node-remove" aria-label="Remove ${escapeHtml(cap.label)} from ${escapeHtml(task.title)}">×</button>
+                </span>
+              </div>
+              <textarea class="node-instruction" rows="2" aria-label="Instruction for ${escapeHtml(cap.label)} in ${escapeHtml(task.title)}">${escapeHtml(inst)}</textarea>
+              <div class="node-meta">
+                <span>${cap.enforceable === true ? 'Host-enforced' : 'Advisory'}</span>
+                <span>${escapeHtml(task.title)}</span>
+              </div>
+            `;
+            attachTooltip(capDiv.querySelector('.node-header'), () => buildCapabilityTooltip({ ...cap, selected: true, instruction: inst }), 'top');
+
+            capDiv.querySelector('.node-remove').addEventListener('click', () => {
+              task.capabilities = task.capabilities.filter((c) => c.capabilityId !== cap.capabilityId);
+              state.nodePositions.delete(cap.instanceId);
+              invalidateApproval('capability removed from task');
+              renderDropdowns();
+              renderGraph({ autoLayout: false });
+              syncPreviewRealtime();
+            });
+
+            const cTa = capDiv.querySelector('textarea');
+            cTa.addEventListener('pointerdown', (e) => e.stopPropagation());
+            cTa.addEventListener('input', (e) => {
+              autoGrow(cTa);
+              cap.instruction = e.target.value;
+              state.taskCapInstructions.set(key, e.target.value);
+              invalidateApproval('task capability instruction edited');
+              syncPreviewRealtime();
+              updateEdgesOnly();
+            });
+
+            el.nodesLayer.appendChild(capDiv);
+            state.nodeElements.set(cap.instanceId, capDiv);
+            autoGrow(cTa);
+            makeNodeDraggable(capDiv, cap.instanceId);
+          });
+        });
+      }
+
       function renderGraph(options = {}) {
         if (!state.payload) return;
         const selectedCaps = state.payload.graph.nodes.filter(
           (n) => n.type === 'capability' && n.selected
         );
 
-        if (options.autoLayout || !state.nodePositions.has('node:prompt')) {
-          computeAutoPositions(selectedCaps);
-        } else {
-          // Place any newly added nodes cleanly without disturbing manually dragged nodes
-          selectedCaps.forEach((node, idx) => {
-            if (!state.nodePositions.has(node.id)) {
-              const col = idx % 3;
-              const row = Math.floor(idx / 3);
-              state.nodePositions.set(node.id, {
-                x: -380 + col * 264,
-                y: 148 + row * 188,
-              });
-            }
-          });
+        if (state.tasks.length === 0) {
+          if (options.autoLayout || !state.nodePositions.has('node:prompt')) {
+            computeAutoPositions(selectedCaps);
+          } else {
+            selectedCaps.forEach((node, idx) => {
+              if (!state.nodePositions.has(node.id)) {
+                const col = idx % 3;
+                const row = Math.floor(idx / 3);
+                state.nodePositions.set(node.id, {
+                  x: -380 + col * 264,
+                  y: 148 + row * 188,
+                });
+              }
+            });
+          }
         }
 
         el.nodesLayer.innerHTML = '';
         state.nodeElements.clear();
+
+        if (state.tasks.length > 0 && (options.autoLayout || !state.nodePositions.has('node:prompt'))) {
+          computeHierarchicalPositions();
+        }
 
         // 1. Root Prompt Node
         const rootPos = state.nodePositions.get('node:prompt') || { x: -155, y: 0 };
@@ -1974,6 +2564,15 @@
         el.nodesLayer.appendChild(rootDiv);
         state.nodeElements.set('node:prompt', rootDiv);
         makeNodeDraggable(rootDiv, 'node:prompt');
+
+        if (state.tasks.length > 0) {
+          renderHierarchicalNodes(options);
+          requestAnimationFrame(() => {
+            updateEdgesOnly();
+            if (options.autoLayout) fitGraphToView();
+          });
+          return;
+        }
 
         if (selectedCaps.length === 0) {
           const hint = document.createElement('div');
@@ -2141,7 +2740,7 @@
             ...n,
             instruction: state.editedInstructions.get(n.capabilityId) ?? n.instruction,
           }));
-        const generated = compileLocally(el.promptInput.value, selectedNodes);
+        const generated = compileLocally(el.promptInput.value, selectedNodes, state.tasks);
         if (state.manualPromptDirty) {
           promptOverwriteConfirmation(
             generated.compiledPrompt,
@@ -2189,6 +2788,14 @@
         state.dispatched = false;
         invalidateApproval('re-analyzing prompt');
         callDiscover(el.promptInput.value.trim());
+      });
+
+      el.breakdownBtn.addEventListener('click', () => {
+        triggerPromptBreakdown();
+      });
+
+      el.addTaskBtn.addEventListener('click', () => {
+        addManualTask();
       });
 
       el.cancelBtn.addEventListener('click', async () => {

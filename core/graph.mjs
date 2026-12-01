@@ -87,3 +87,47 @@ export function buildCompositionGraph(prompt, recommendations) {
     edges,
   };
 }
+
+/**
+ * Build a 3-tier hierarchical breakdown structure:
+ *   Original Prompt -> Tasks -> Task-scoped Capabilities
+ *
+ * Allows the same capability to be attached to multiple tasks with
+ * completely independent instructions.
+ *
+ * @param {string} prompt
+ * @param {Array<{ id: string, title: string, prompt: string, order?: number, recommendations: object[] }>} tasksWithRecs
+ */
+export function buildHierarchicalTasks(prompt, tasksWithRecs) {
+  return (tasksWithRecs || []).map((task, idx) => {
+    const taskId = String(task.id || `task-${idx + 1}`);
+    const capabilities = (task.recommendations || [])
+      .filter((r) => r.recommended)
+      .map((rec, cIdx) => {
+        const cap = rec.capability;
+        return {
+          instanceId: `node:${taskId}:cap:${cap.id}`,
+          capabilityId: cap.id,
+          kind: cap.kind,
+          label: cap.name,
+          description: cap.description,
+          source: cap.source,
+          tools: cap.tools || [],
+          enforceable: cap.enforceable === true,
+          recommended: true,
+          score: rec.score,
+          instruction: rec.suggestedInstruction,
+          order: cIdx + 1,
+        };
+      });
+
+    return {
+      id: taskId,
+      title: String(task.title || `Task ${idx + 1}`).trim(),
+      prompt: String(task.prompt || '').trim(),
+      order: task.order ?? idx + 1,
+      recommendedIds: capabilities.map((c) => c.capabilityId),
+      capabilities,
+    };
+  });
+}

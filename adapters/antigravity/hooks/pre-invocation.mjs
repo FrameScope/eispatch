@@ -68,12 +68,13 @@ function main() {
       {
         systemMessage: {
           systemMessage:
-            `[DISPATCH PreInvocation Hook] The user requested visual prompt composition before execution. ` +
+            `[EISPATCH PreInvocation Hook] The user requested visual prompt composition before execution. ` +
             `Do NOT execute the task "${capturedPrompt}" yet. ` +
-            `Immediately call the MCP tool \`dispatch_compose\` with {"prompt": ${JSON.stringify(capturedPrompt)}, "workspacePath": ${JSON.stringify(workspacePath)}}, ` +
-            `and then STOP and wait for the user to review the visual node graph and click "Approve & Dispatch".`,
+            `Immediately call the MCP tool \`dispatch_compose\` with {"prompt": ${JSON.stringify(capturedPrompt)}, "workspacePath": ${JSON.stringify(workspacePath)}} ` +
+            `(for complex multi-part prompts, you may optionally include suggested \`tasks: [{"title": "...", "prompt": "..."}]\`; keep simple prompts without \`tasks\`), ` +
+            `and then STOP and wait for the user to review the visual graph, click Approve, and click Dispatch.`,
           metadata: {
-            user_markdown: `**DISPATCH** captured your prompt (\`"${capturedPrompt}"\`) before execution and is opening the Visual Prompt Composer.`,
+            user_markdown: `**EISPATCH** captured your prompt (\`"${capturedPrompt}"\`) before execution and is opening the Visual Prompt Composer.`,
           },
         },
       },

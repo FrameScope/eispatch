@@ -17,8 +17,8 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { discoverCapabilities } from '../../core/discovery.mjs';
-import { recommendCapabilities } from '../../core/recommender.mjs';
-import { buildCompositionGraph } from '../../core/graph.mjs';
+import { recommendCapabilities, suggestTaskBreakdown, recommendForTasks } from '../../core/recommender.mjs';
+import { buildCompositionGraph, buildHierarchicalTasks } from '../../core/graph.mjs';
 import { compileDispatchPlan } from '../../core/compiler.mjs';
 import { createAntigravityDiscoveryAdapter } from './discovery-adapter.mjs';
 
@@ -44,6 +44,18 @@ const TOOLS = [
         workspacePath: {
           type: 'string',
           description: 'Optional workspace directory path for project-local capability discovery.',
+        },
+        tasks: {
+          type: 'array',
+          description: 'Optional host-suggested task breakdown sections for complex multi-part prompts.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              prompt: { type: 'string' },
+            },
+            required: ['title', 'prompt'],
+          },
         },
       },
       required: [],
@@ -78,17 +90,38 @@ const TOOLS = [
     },
   },
   {
+    name: 'dispatch_breakdown',
+    title: 'Break Down Prompt into Tasks',
+    description: 'App-only tool to decompose a complex prompt into editable task sections and recommend capabilities independently per task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string' },
+        workspacePath: { type: 'string' },
+        tasks: { type: 'array', items: { type: 'object' } },
+      },
+      required: ['prompt'],
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
+  {
     name: 'dispatch_compile',
     title: 'Compile Approved Prompt Graph',
-    description: 'App-only tool to compile user-approved capability nodes and edited instructions into a finalized prompt and manifest.',
+    description: 'App-only tool to compile user-approved capability nodes (or task breakdown sections) and edited instructions into a finalized prompt and manifest.',
     inputSchema: {
       type: 'object',
       properties: {
         prompt: { type: 'string' },
         selectedNodes: { type: 'array', items: { type: 'object' } },
+        tasks: { type: 'array', items: { type: 'object' } },
         globalNotes: { type: 'string' },
+        manualFinalPrompt: { type: 'string' },
       },
-      required: ['prompt', 'selectedNodes'],
+      required: ['prompt'],
     },
     _meta: {
       ui: {
@@ -110,16 +143,24 @@ function sendError(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
-async function buildComposerPayload(prompt = '', workspacePath = process.cwd()) {
+async function buildComposerPayload(prompt = '', workspacePath = process.cwd(), hostTasks = null) {
   const effectivePrompt = String(prompt || '').trim() || 'Create a calculator.';
   const adapter = createAntigravityDiscoveryAdapter({ workspacePath });
   const discovery = await discoverCapabilities(adapter, { workspacePath });
   const recommendations = recommendCapabilities(effectivePrompt, discovery.capabilities);
   const graph = buildCompositionGraph(effectivePrompt, recommendations);
+
+  let tasks = [];
+  if (Array.isArray(hostTasks) && hostTasks.length > 0) {
+    const recsPerTask = recommendForTasks(hostTasks, discovery.capabilities);
+    tasks = buildHierarchicalTasks(effectivePrompt, recsPerTask);
+  }
+
   const initialSelected = graph.nodes.filter((n) => n.type === 'capability' && n.selected);
   const initialCompilation = compileDispatchPlan({
     prompt: effectivePrompt,
     selectedNodes: initialSelected,
+    tasks,
     host: discovery.host,
   });
 
@@ -129,6 +170,7 @@ async function buildComposerPayload(prompt = '', workspacePath = process.cwd()) 
     counts: discovery.counts,
     telemetry: discovery.telemetry,
     graph,
+    tasks,
     preview: initialCompilation,
   };
 }
@@ -205,19 +247,22 @@ async function handleRequest(req) {
         const args = params.arguments || {};
 
         if (toolName === 'dispatch_compose' || toolName === 'dispatch_discover') {
-          const payload = await buildComposerPayload(args.prompt, args.workspacePath);
+          const payload = await buildComposerPayload(args.prompt, args.workspacePath, args.tasks);
           const recNames = payload.graph.nodes
             .filter((n) => n.type === 'capability' && n.selected)
             .map((n) => `${n.kind}:${n.label}`);
+          const taskNote = payload.tasks.length > 0
+            ? ` Pre-composed ${payload.tasks.length} task sections.`
+            : '';
 
           return sendResult(id, {
             content: [
               {
                 type: 'text',
                 text:
-                  `DISPATCH Composer opened for "${payload.prompt}". ` +
+                  `EISPATCH Composer opened for "${payload.prompt}". ` +
                   `Discovered ${payload.graph.nodes.length - 1} capabilities across Antigravity; ` +
-                  `recommended ${recNames.length} (${recNames.join(', ')}). ` +
+                  `recommended ${recNames.length} (${recNames.join(', ')}).${taskNote} ` +
                   `Await explicit user approval and dispatch from the composer UI before executing the task.`,
               },
             ],
@@ -225,11 +270,38 @@ async function handleRequest(req) {
           });
         }
 
+        if (toolName === 'dispatch_breakdown') {
+          const effectivePrompt = String(args.prompt || '').trim();
+          const workspacePath = args.workspacePath || process.cwd();
+          const adapter = createAntigravityDiscoveryAdapter({ workspacePath });
+          const discovery = await discoverCapabilities(adapter, { workspacePath });
+          const seedTasks = Array.isArray(args.tasks) && args.tasks.length > 0
+            ? args.tasks
+            : suggestTaskBreakdown(effectivePrompt);
+          const recsPerTask = recommendForTasks(seedTasks, discovery.capabilities);
+          const tasks = buildHierarchicalTasks(effectivePrompt, recsPerTask);
+          const compiled = compileDispatchPlan({
+            prompt: effectivePrompt,
+            tasks,
+            host: discovery.host,
+          });
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Decomposed "${effectivePrompt}" into ${tasks.length} editable task sections.` }],
+            structuredContent: {
+              prompt: effectivePrompt,
+              tasks,
+              preview: compiled,
+            },
+          });
+        }
+
         if (toolName === 'dispatch_compile') {
           const compiled = compileDispatchPlan({
             prompt: args.prompt || '',
             selectedNodes: Array.isArray(args.selectedNodes) ? args.selectedNodes : [],
+            tasks: Array.isArray(args.tasks) ? args.tasks : [],
             globalNotes: args.globalNotes || '',
+            manualFinalPrompt: args.manualFinalPrompt || '',
             host: 'antigravity',
           });
           return sendResult(id, {

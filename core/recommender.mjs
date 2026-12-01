@@ -250,3 +250,79 @@ export function recommendCapabilities(prompt, capabilities, options = {}) {
 
   return scored;
 }
+
+/**
+ * Deterministic, multilingual prompt decomposer (zero external AI subscriptions).
+ * Splits complex prompts on numbered/bulleted lines, semicolons, or clause
+ * conjunctions (English + Nepali) into editable task sections.
+ *
+ * @param {string} prompt
+ * @returns {Array<{ id: string, title: string, prompt: string }>}
+ */
+export function suggestTaskBreakdown(prompt) {
+  const clean = String(prompt || '').trim();
+  if (!clean) return [];
+
+  // 1. Check for explicit multi-line bullets or numbered items
+  const lines = clean
+    .split(/\r?\n+/)
+    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+    .filter(Boolean);
+
+  let rawParts = [];
+  if (lines.length >= 2) {
+    rawParts = lines;
+  } else {
+    // 2. Split single-paragraph prompts on semicolons, Nepali "र", or English conjunctions
+    const clauseParts = clean
+      .split(/(?:\s*;\s*|\s*,\s+(?:and|then)\s+|\s+(?:and then|then|and|र|अनि|तथा)\s+|\s*,\s+)/iu)
+      .map((p) => p.replace(/^[,\s।.]+|[,\s।.]+$/g, '').trim())
+      .filter((p) => p.length >= 3);
+
+    if (clauseParts.length >= 2) {
+      rawParts = clauseParts;
+    } else {
+      // 3. Fallback: provide 2 clean editable starter sections preserving the original intent
+      rawParts = [
+        `Design & implement core functionality for: ${clean}`,
+        `Verify behavior, edge cases, and polish for: ${clean}`,
+      ];
+    }
+  }
+
+  return rawParts.slice(0, 6).map((part, idx) => {
+    const words = part.split(/\s+/).slice(0, 5).join(' ');
+    const title = words.length > 36 ? `${words.slice(0, 35).trim()}…` : words;
+    return {
+      id: `task-${idx + 1}`,
+      title: title.charAt(0).toUpperCase() + title.slice(1),
+      prompt: part,
+    };
+  });
+}
+
+/**
+ * Run capability recommendations independently for each task section.
+ *
+ * @param {Array<{ id?: string, title: string, prompt: string }>} tasks
+ * @param {object[]} capabilities
+ * @param {{ maxRecommendedPerTask?: number }} [options]
+ */
+export function recommendForTasks(tasks, capabilities, options = {}) {
+  const maxPerTask = options.maxRecommendedPerTask ?? 3;
+  return (tasks || []).map((task, idx) => {
+    const id = String(task.id || `task-${idx + 1}`);
+    const title = String(task.title || `Task ${idx + 1}`).trim();
+    const taskPrompt = String(task.prompt || title).trim();
+    const recommendations = recommendCapabilities(taskPrompt, capabilities, {
+      maxRecommended: maxPerTask,
+    });
+    return {
+      id,
+      title,
+      prompt: taskPrompt,
+      order: idx + 1,
+      recommendations,
+    };
+  });
+}

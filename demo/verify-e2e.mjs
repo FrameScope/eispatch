@@ -21,8 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 import { compileDispatchPlan } from '../core/compiler.mjs';
 import { discoverCapabilities } from '../core/discovery.mjs';
-import { buildCompositionGraph } from '../core/graph.mjs';
-import { recommendCapabilities } from '../core/recommender.mjs';
+import { buildCompositionGraph, buildHierarchicalTasks } from '../core/graph.mjs';
+import { recommendCapabilities, suggestTaskBreakdown, recommendForTasks } from '../core/recommender.mjs';
 import { createAntigravityDiscoveryAdapter } from '../adapters/antigravity/discovery-adapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -238,6 +238,7 @@ async function verifyMcpServerFlow() {
     assert.ok(html.includes('<textarea') && html.includes('id="preview-box"'), 'Final compiled prompt must be an editable textarea');
     assert.ok(html.includes('overwrite-banner') && html.includes('confirm-overwrite-btn') && html.includes('keep-manual-btn'), 'UI must require confirmation before overwriting manual edits');
     assert.ok(html.includes('id="approve-btn"') && html.includes('id="edit-btn"') && html.includes('id="dispatch-btn"'), 'UI must provide separate Approve, Edit, and Dispatch controls');
+    assert.ok(html.includes('id="breakdown-btn"') && html.includes('id="add-task-btn"') && html.includes('taskCapInstructions'), 'UI must include optional Break Down Prompt, manual task creation, and independent per-task capability instructions');
     assert.ok(html.includes('invalidateApproval(') && html.includes('const exactApprovedText = state.approvedText'), 'UI must invalidate approval on edits and dispatch exact approvedText');
     assert.ok(html.includes('Confirm Send Original'), 'Send Original Prompt must require explicit user confirmation');
     assert.ok(html.includes('Search MCPs...') && html.includes('Search Skills...') && html.includes('Search Plugins...') && html.includes('Search Subagents...'), 'UI must include 4 searchable multi-select dropdowns');
@@ -302,6 +303,88 @@ async function verifyMcpServerFlow() {
     assert.ok(compiled.compiledPrompt.includes('<!-- DISPATCH_COMPILED_PROMPT v1.0 -->'));
     assert.ok(compiled.compiledPrompt.includes(NEPALI_PROMPT));
     console.log('PASS: dispatch_compile preserves Nepali objective and instructions verbatim');
+
+    // Verify Intelligent Prompt Breakdown (complex English + Nepali + same capability across multiple tasks)
+    console.log('\n=== [STEP 7] Intelligent Prompt Breakdown (Complex EN + NE + Shared Capabilities) ===');
+    const complexEn = 'Build a responsive calculator UI, add unit tests, and write setup docs.';
+    const bdEn = await callRpc('tools/call', {
+      name: 'dispatch_breakdown',
+      arguments: { prompt: complexEn, workspacePath: process.cwd() },
+    });
+    const enTasks = bdEn.structuredContent.tasks;
+    assert.ok(enTasks.length >= 3, `Expected >=3 tasks for complex English prompt, got ${enTasks.length}`);
+    assert.ok(bdEn.structuredContent.preview.compiledPrompt.includes('## Task Breakdown & Assigned Capabilities'));
+    console.log(`PASS: [EN] dispatch_breakdown decomposed complex prompt into ${enTasks.length} tasks`);
+
+    const complexNe = 'क्याल्कुलेटर UI बनाउनुहोस् र युनिट टेस्ट थप्नुहोस्।';
+    const bdNe = await callRpc('tools/call', {
+      name: 'dispatch_breakdown',
+      arguments: { prompt: complexNe, workspacePath: process.cwd() },
+    });
+    const neTasks = bdNe.structuredContent.tasks;
+    assert.ok(neTasks.length >= 2, `Expected >=2 tasks for complex Nepali prompt, got ${neTasks.length}`);
+    assert.ok(bdNe.structuredContent.preview.compiledPrompt.includes(complexNe));
+    console.log(`PASS: [NE] dispatch_breakdown decomposed complex Nepali prompt into ${neTasks.length} tasks`);
+
+    // Verify same capability assigned to multiple tasks with independent instructions
+    const multiCapTasks = [
+      {
+        id: 'task-1',
+        title: 'Build UI',
+        prompt: 'Build responsive calculator UI',
+        order: 1,
+        capabilities: [
+          {
+            capabilityId: 'subagent:browser',
+            kind: 'subagent',
+            label: 'browser',
+            enforceable: false,
+            instruction: 'Verify desktop and mobile layout spacing.',
+          },
+        ],
+      },
+      {
+        id: 'task-2',
+        title: 'Verify Keyboard Flow',
+        prompt: 'Test keyboard shortcuts and arithmetic edge cases',
+        order: 2,
+        capabilities: [
+          {
+            capabilityId: 'subagent:browser',
+            kind: 'subagent',
+            label: 'browser',
+            enforceable: false,
+            instruction: 'Test 0-9, Enter, Backspace, Escape, and divide-by-zero.',
+          },
+        ],
+      },
+    ];
+    const multiCompile = await callRpc('tools/call', {
+      name: 'dispatch_compile',
+      arguments: { prompt: complexEn, tasks: multiCapTasks },
+    });
+    const mc = multiCompile.structuredContent;
+    assert.equal(mc.manifest.mode, 'breakdown');
+    assert.equal(mc.manifest.taskCount, 2);
+    assert.ok(mc.compiledPrompt.includes('Verify desktop and mobile layout spacing.'));
+    assert.ok(mc.compiledPrompt.includes('Test 0-9, Enter, Backspace, Escape, and divide-by-zero.'));
+    assert.ok(mc.compiledPrompt.includes('*(advisory guidance)*'));
+    console.log('PASS: Same capability across multiple tasks preserves independent instructions & advisory labeling');
+
+    // Verify host-supplied tasks in dispatch_compose
+    const hostTaskCompose = await callRpc('tools/call', {
+      name: 'dispatch_compose',
+      arguments: {
+        prompt: complexEn,
+        workspacePath: process.cwd(),
+        tasks: [
+          { title: 'UI Implementation', prompt: 'Build responsive calculator UI' },
+          { title: 'Automated Tests', prompt: 'Add arithmetic unit tests' },
+        ],
+      },
+    });
+    assert.equal(hostTaskCompose.structuredContent.tasks.length, 2);
+    console.log('PASS: dispatch_compose accepts host-suggested task breakdowns cleanly');
   } finally {
     child.kill();
     rl.close();
