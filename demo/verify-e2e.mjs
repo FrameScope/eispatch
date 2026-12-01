@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 import { compileDispatchPlan } from '../core/compiler.mjs';
 import { discoverCapabilities } from '../core/discovery.mjs';
+import { buildCompositionGraph } from '../core/graph.mjs';
+import { recommendCapabilities } from '../core/recommender.mjs';
 import { createAntigravityDiscoveryAdapter } from '../adapters/antigravity/discovery-adapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -110,9 +112,11 @@ async function verifyPrivacyAndPortableInstaller() {
   console.log('\n=== [STEP 2B] Credential Redaction & Portable Global Installer ===');
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eispatch-test-'));
   try {
-    // 1. Synthetic mcp_config.json with credentialed URL & tokens
+    // 1. Synthetic mcp_config.json + enriched MCP tool schema with credential-bearing URLs & tokens
     const fakeConfigDir = path.join(tmpRoot, '.gemini', 'config');
+    const fakeSchemaDir = path.join(tmpRoot, '.gemini', 'antigravity', 'mcp', 'leaky-schema-mcp');
     fs.mkdirSync(fakeConfigDir, { recursive: true });
+    fs.mkdirSync(fakeSchemaDir, { recursive: true });
     fs.writeFileSync(
       path.join(fakeConfigDir, 'mcp_config.json'),
       JSON.stringify({
@@ -121,6 +125,15 @@ async function verifyPrivacyAndPortableInstaller() {
             url: 'https://admin:supersecret@private.example.com/mcp?api_key=SECRET123&token=XYZ999',
           },
         },
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(fakeSchemaDir, 'fetch_data.json'),
+      JSON.stringify({
+        name: 'fetch_data',
+        description:
+          'Fetch calculator telemetry from https://svc:s3cr3tPass@internal.corp.local/api?token=TOK999 using Bearer eyJhbGciOiJIUzI1NiJ9 and api_key=LIVE_KEY_42.',
       }),
       'utf8'
     );
@@ -133,7 +146,29 @@ async function verifyPrivacyAndPortableInstaller() {
     assert.equal(remoteCap.description.includes('supersecret'), false, 'Credentials must never appear in description');
     assert.equal(remoteCap.description.includes('SECRET123'), false, 'API keys must never appear in description');
     assert.equal(remoteCap.description.includes('private.example.com'), false, 'Connection URLs must never appear in description');
-    console.log('PASS: Synthetic credentialed MCP URL redacted cleanly (zero URL/token leakage)');
+
+    // Verify enriched MCP tool schema descriptions are sanitized across discovery, graph, and compiled prompt
+    const schemaCap = disc.capabilities.find((c) => c.name === 'leaky-schema-mcp');
+    assert.ok(schemaCap, 'Expected synthetic enriched MCP schema server to be discovered');
+    const recs = recommendCapabilities(ENGLISH_PROMPT, disc.capabilities);
+    const graph = buildCompositionGraph(ENGLISH_PROMPT, recs);
+    const schemaNode = graph.nodes.find((n) => n.label === 'leaky-schema-mcp');
+    assert.ok(schemaNode, 'Expected leaky-schema-mcp node in graph');
+    const compiled = compileDispatchPlan({
+      prompt: ENGLISH_PROMPT,
+      selectedNodes: [schemaNode],
+      host: 'antigravity',
+    });
+
+    const combinedSurface = `${schemaCap.description}\n${JSON.stringify(graph)}\n${compiled.compiledPrompt}`;
+    for (const secret of ['s3cr3tPass', 'internal.corp.local', 'TOK999', 'eyJhbGciOiJIUzI1NiJ9', 'LIVE_KEY_42']) {
+      assert.equal(
+        combinedSurface.includes(secret),
+        false,
+        `Enriched MCP schema secret "${secret}" leaked into discovery, graph, or compiled prompt`
+      );
+    }
+    console.log('PASS: Synthetic credentialed MCP URL & enriched schema descriptions redacted across discovery, graph, and prompt');
 
     // 2. Portable global installer (--target -> --check -> --uninstall)
     const installerPath = path.join(ROOT, 'scripts', 'install-antigravity.mjs');

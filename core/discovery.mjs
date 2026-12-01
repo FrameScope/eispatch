@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeCapability } from './schema.mjs';
+import { normalizeCapability, sanitizeMetadataText } from './schema.mjs';
 
 const SELF_CAPABILITY_PATTERN = /^(?:e|d)ispatch(?:$|[-_](?:composer|poc|antigravity)|_(?:e|d)ispatch[-_]composer)/i;
 
@@ -55,7 +55,8 @@ function enrichMcpFromSchemas(cap) {
       try {
         const schema = JSON.parse(fs.readFileSync(path.join(cap.path, file), 'utf8'));
         if (schema && typeof schema.description === 'string' && schema.description.trim()) {
-          const firstSentence = cleanSummary(schema.description.split(/(?<=[.!?])\s+/)[0], 88);
+          const safeDesc = sanitizeMetadataText(schema.description);
+          const firstSentence = cleanSummary(safeDesc.split(/(?<=[.!?])\s+/)[0], 88);
           if (firstSentence) toolSummaries.push(firstSentence);
         }
       } catch {
@@ -64,7 +65,7 @@ function enrichMcpFromSchemas(cap) {
     }
 
     if (toolSummaries.length > 0) {
-      const grounded = cleanSummary(toolSummaries.slice(0, 2).join(' '), 175);
+      const grounded = cleanSummary(sanitizeMetadataText(toolSummaries.slice(0, 2).join(' ')), 175);
       return {
         ...cap,
         description: grounded,
@@ -102,7 +103,7 @@ export async function discoverCapabilities(adapter, context = {}) {
     normalized = enrichMcpFromSchemas(normalized);
     normalized = {
       ...normalized,
-      description: cleanSummary(normalized.description, 175),
+      description: cleanSummary(sanitizeMetadataText(normalized.description), 175),
     };
     if (!seen.has(normalized.id)) {
       seen.set(normalized.id, normalized);
