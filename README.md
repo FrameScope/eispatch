@@ -104,13 +104,13 @@ npm run preview
 
 ---
 
-## Supported Languages
+### Language Support
 
-EISPATCH preserves prompts verbatim in any UTF-8 language and includes verified multilingual recommendation and tooltip support for:
+EISPATCH accepts Unicode prompts across languages and writing systems, including English, native-language text, Romanized text, and mixed-language instructions.
 
-- **English** (e.g., `/eispatch Create a calculator.`)
-- **Nepali (Devanagari & Romanized)** (e.g., `/eispatch क्याल्कुलेटर बनाउनुहोस्।`)
-- **General Unicode prompts** (tokenized with Unicode property escapes `\p{L}\p{N}`)
+Write naturally in your preferred language without needing advanced English or programming knowledge. Customize individual capability instructions and the final compiled prompt according to your needs.
+
+Recommendation and tooltip localization may vary by language. Community contributions are welcome to expand multilingual support.
 
 ---
 
