@@ -153,6 +153,20 @@ EISPATCH/
 
 ---
 
+## Let's Build Together
+
+EISPATCH is free and open-source software. You are welcome to use, modify, fork, and distribute it under the MIT License.
+
+If you modify the source code or develop your own version, we kindly ask you to let us know at **framewireio@gmail.com**.
+
+We are not asking for permission, payment, or ownership of your improvements. We simply want to connect with developers, exchange ideas, and grow together.
+
+— The FrameWire Team
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines on contributing or building new host adapters.
+
+---
+
 ## License
 
 Released under the [MIT License](./LICENSE).
