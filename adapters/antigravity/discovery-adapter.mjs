@@ -163,16 +163,18 @@ function scanMcpConfigFile(configPath, capabilities, telemetry) {
     const parsed = JSON.parse(raw);
     const servers = parsed.mcpServers || {};
     for (const [serverName, cfg] of Object.entries(servers)) {
+      const isRemote = Boolean(cfg && (cfg.url || cfg.serverUrl));
       capabilities.push({
         id: `mcp:${serverName}`,
         kind: 'mcp',
         name: serverName,
-        description: cfg.url
-          ? `Streamable HTTP MCP server (${cfg.url})`
-          : `Local stdio MCP server (${cfg.command || 'command'})`,
+        description: isRemote
+          ? 'Remote Streamable HTTP MCP server.'
+          : 'Local stdio MCP server.',
         source: 'antigravity:mcp_config',
         path: configPath,
         tools: [],
+        enforceable: false,
       });
     }
   } catch {

@@ -40,7 +40,9 @@ export function compileDispatchPlan({
 
     ordered.forEach((node, index) => {
       const tag = String(node.kind || 'capability').toUpperCase();
-      const enforcementLabel = node.enforceable ? 'enforceable tool scope' : 'advisory guidance';
+      const enforcementLabel = node.enforceable === true
+        ? 'host-enforced tool scope'
+        : 'advisory guidance';
       lines.push(`${index + 1}. **[${tag}] \`${node.label}\`** *(${enforcementLabel})*`);
       if (node.instruction && String(node.instruction).trim()) {
         lines.push(`   - Instruction: ${String(node.instruction).trim()}`);
@@ -67,18 +69,18 @@ export function compileDispatchPlan({
   }
 
   lines.push('## Execution Guardrail');
-  lines.push('This prompt was explicitly reviewed and approved by the user in DISPATCH. Proceed with execution.');
+  lines.push('This prompt was explicitly reviewed and approved by the user in EISPATCH. Proceed with execution.');
 
   const generatedPrompt = lines.join('\n');
   const hasManualOverride = Boolean(manualFinalPrompt && String(manualFinalPrompt).trim());
   const compiledPrompt = hasManualOverride ? String(manualFinalPrompt) : generatedPrompt;
 
   const enforceableMcpServers = ordered
-    .filter((n) => n.kind === 'mcp')
+    .filter((n) => n.enforceable === true)
     .map((n) => n.label);
 
   const advisoryCapabilities = ordered
-    .filter((n) => n.kind !== 'mcp')
+    .filter((n) => n.enforceable !== true)
     .map((n) => ({ id: n.capabilityId || n.id, kind: n.kind, name: n.label }));
 
   const manifest = {
@@ -90,7 +92,7 @@ export function compileDispatchPlan({
     controls: {
       enforceable: {
         allowedMcpServers: enforceableMcpServers,
-        enforcementNote: 'Enforceable only when paired with a host PreToolUse / BeforeToolSelection hook.',
+        enforcementNote: 'Populated only when active host-level PreToolUse / BeforeToolSelection enforcement is enabled.',
       },
       advisory: {
         capabilities: advisoryCapabilities,

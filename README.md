@@ -53,15 +53,27 @@
 
 ## Installation (Google Antigravity)
 
-### Option A: Workspace-Isolated Installation (Recommended — No Global Config Changes)
+### Option A: Portable Global Installation (Recommended — Works in Any Workspace)
+
+Run the included zero-dependency installer from the cloned `EISPATCH` directory. It writes `~/.gemini/config/plugins/eispatch/` with verified resolved paths to your local `mcp-server.mjs` and `pre-invocation.mjs` without touching any other plugins or settings:
+
+```bash
+node scripts/install-antigravity.mjs
+```
+
+Verify the installed paths at any time:
+
+```bash
+node scripts/install-antigravity.mjs --check
+```
+
+### Option B: Workspace-Isolated Installation (Zero Global Config Changes)
 
 1. Clone or copy this repository into your desired folder (for example, `C:\EISPATCH` or `~/EISPATCH`).
 2. Open that folder as your workspace in **Antigravity**.
 3. Antigravity automatically discovers `.agents/plugins/eispatch/` on the next turn without modifying `~/.gemini/config/`.
 
-### Option B: Global User Installation
-
-Copy the `.agents/plugins/eispatch/` folder into your Antigravity global plugins directory (`~/.gemini/config/plugins/eispatch/`) and ensure `mcp_config.json` and `hooks.json` point to your cloned `adapters/antigravity/` scripts.
+> **Note on Capability Controls:** Unless you configure an active host-level `PreToolUse` / `BeforeToolSelection` enforcement hook, all selected capabilities—including MCP servers—are labeled honestly as **advisory guidance** in the graph and compiled prompt. Discovery never exposes raw MCP connection URLs, tokens, or credentials.
 
 ---
 
@@ -114,8 +126,11 @@ node demo/verify-e2e.mjs
 
 ## Removal / Uninstallation
 
+- **Global installation:** Run the uninstaller (removes only `~/.gemini/config/plugins/eispatch/` and preserves all other plugins and settings):
+  ```bash
+  node scripts/install-antigravity.mjs --uninstall
+  ```
 - **Workspace installation:** Delete `.agents/plugins/eispatch/` (or close/remove the cloned folder). No global Antigravity settings were modified.
-- **Global installation:** Remove `~/.gemini/config/plugins/eispatch/` or disable `eispatch` from Antigravity's **Customizations** page.
 
 ---
 
@@ -128,6 +143,7 @@ EISPATCH/
 ├── assets/eispatch-logo.svg     # Static monochromatic Forward E logo
 ├── core/                        # Host-independent schema, discovery, recommender, graph, compiler
 ├── demo/                        # E2E verification suite & local HTTP preview server
+├── scripts/install-antigravity.mjs # Portable global Antigravity plugin installer / uninstaller
 ├── ui/composer.html             # Self-contained interactive prompt canvas (SEP-1865 + preview)
 ├── CHANGELOG.md
 ├── LICENSE

@@ -1581,7 +1581,9 @@
           lines.push('');
           selectedNodes.forEach((node, index) => {
             const tag = KIND_LABELS[node.kind] || String(node.kind || 'capability').toUpperCase();
-            const enforcementLabel = node.enforceable ? 'enforceable tool scope' : 'advisory guidance';
+            const enforcementLabel = node.enforceable === true
+              ? 'host-enforced tool scope'
+              : 'advisory guidance';
             lines.push(`${index + 1}. **[${tag}] \`${node.label}\`** *(${enforcementLabel})*`);
             const inst = (state.editedInstructions.get(node.capabilityId) ?? node.instruction ?? '').trim();
             if (inst) lines.push(`   - Instruction: ${inst}`);
@@ -1603,11 +1605,13 @@
         lines.push('## Execution Guardrail');
         lines.push('This prompt was explicitly reviewed and approved by the user in EISPATCH. Proceed with execution.');
 
-        const enforceableCount = selectedNodes.filter((n) => n.kind === 'mcp').length;
+        const enforceableCount = selectedNodes.filter((n) => n.enforceable === true).length;
+        const mcpCount = selectedNodes.filter((n) => n.kind === 'mcp').length;
         return {
           compiledPrompt: lines.join('\n'),
           summary: {
             selectedCount: selectedNodes.length,
+            mcpCount,
             enforceableCount,
             advisoryCount: selectedNodes.length - enforceableCount,
           },
@@ -1628,8 +1632,9 @@
         state.compiled = generated;
 
         const s = generated.summary;
-        el.controlSummary.textContent =
-          `${s.selectedCount} selected · ${s.enforceableCount} MCP · ${s.advisoryCount} advisory`;
+        el.controlSummary.textContent = s.enforceableCount > 0
+          ? `${s.selectedCount} selected · ${s.enforceableCount} enforced · ${s.advisoryCount} advisory`
+          : `${s.selectedCount} selected · ${s.mcpCount} MCP · ${s.advisoryCount} advisory`;
 
         if (state.manualPromptDirty && !forceOverwrite) {
           promptOverwriteConfirmation(
@@ -2008,7 +2013,7 @@
             </div>
             <textarea class="node-instruction" rows="2" aria-label="Instruction for ${escapeHtml(node.label)}">${escapeHtml(currentInstruction)}</textarea>
             <div class="node-meta">
-              <span>${node.enforceable ? 'Enforceable MCP' : 'Advisory'}</span>
+              <span>${node.enforceable === true ? 'Host-enforced' : 'Advisory'}</span>
               <span>${node.recommended ? '★ Recommended' : 'Selected'}</span>
             </div>
           `;

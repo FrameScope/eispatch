@@ -13,11 +13,15 @@
 
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { compileDispatchPlan } from '../core/compiler.mjs';
+import { discoverCapabilities } from '../core/discovery.mjs';
+import { createAntigravityDiscoveryAdapter } from '../adapters/antigravity/discovery-adapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -70,7 +74,7 @@ function verifyPreInvocationHook() {
 }
 
 function verifyCompilerManualOverride() {
-  console.log('\n=== [STEP 2] Compiler Manual Final-Prompt Preservation ===');
+  console.log('\n=== [STEP 2] Compiler Manual Final-Prompt & Honest Advisory Labeling ===');
   const customFinal = '<!-- DISPATCH_COMPILED_PROMPT v1.0 -->\nExact user-edited prompt for calculator.';
   const res = compileDispatchPlan({
     prompt: ENGLISH_PROMPT,
@@ -81,6 +85,71 @@ function verifyCompilerManualOverride() {
   assert.equal(res.compiledPrompt, customFinal, 'Compiler must preserve manualFinalPrompt verbatim');
   assert.equal(res.manifest.manuallyEdited, true);
   console.log('PASS: Compiler preserves exact user-edited final prompt text verbatim');
+
+  // Verify MCP without active host enforcement is labeled advisory (not enforceable)
+  const mcpAdvisory = compileDispatchPlan({
+    prompt: ENGLISH_PROMPT,
+    selectedNodes: [
+      {
+        capabilityId: 'mcp:example',
+        kind: 'mcp',
+        label: 'example',
+        enforceable: false,
+        instruction: 'Use example MCP if needed.',
+      },
+    ],
+    host: 'antigravity',
+  });
+  assert.ok(mcpAdvisory.compiledPrompt.includes('*(advisory guidance)*'), 'Unenforced MCP must be labeled advisory guidance');
+  assert.equal(mcpAdvisory.manifest.controls.enforceable.allowedMcpServers.length, 0, 'Unenforced MCP must not be placed in enforceable controls');
+  assert.equal(mcpAdvisory.manifest.controls.advisory.capabilities.length, 1);
+  console.log('PASS: MCP selection defaults to honest advisory labeling when no host enforcement exists');
+}
+
+async function verifyPrivacyAndPortableInstaller() {
+  console.log('\n=== [STEP 2B] Credential Redaction & Portable Global Installer ===');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eispatch-test-'));
+  try {
+    // 1. Synthetic mcp_config.json with credentialed URL & tokens
+    const fakeConfigDir = path.join(tmpRoot, '.gemini', 'config');
+    fs.mkdirSync(fakeConfigDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeConfigDir, 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          'secret-remote': {
+            url: 'https://admin:supersecret@private.example.com/mcp?api_key=SECRET123&token=XYZ999',
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    const adapter = createAntigravityDiscoveryAdapter({ homeDir: tmpRoot, workspacePath: tmpRoot });
+    const disc = await discoverCapabilities(adapter, { workspacePath: tmpRoot });
+    const remoteCap = disc.capabilities.find((c) => c.name === 'secret-remote');
+    assert.ok(remoteCap, 'Expected synthetic remote MCP to be discovered');
+    assert.equal(remoteCap.enforceable, false, 'Discovered MCP must default to enforceable=false');
+    assert.equal(remoteCap.description.includes('supersecret'), false, 'Credentials must never appear in description');
+    assert.equal(remoteCap.description.includes('SECRET123'), false, 'API keys must never appear in description');
+    assert.equal(remoteCap.description.includes('private.example.com'), false, 'Connection URLs must never appear in description');
+    console.log('PASS: Synthetic credentialed MCP URL redacted cleanly (zero URL/token leakage)');
+
+    // 2. Portable global installer (--target -> --check -> --uninstall)
+    const installerPath = path.join(ROOT, 'scripts', 'install-antigravity.mjs');
+    const pluginTarget = path.join(tmpRoot, 'installed-plugin');
+
+    const inst = spawnSync(process.execPath, [installerPath, '--target', pluginTarget], { encoding: 'utf8' });
+    assert.equal(inst.status, 0, `Installer failed: ${inst.stderr}`);
+    const chk = spawnSync(process.execPath, [installerPath, '--check', '--target', pluginTarget], { encoding: 'utf8' });
+    assert.equal(chk.status, 0, `Installer --check failed: ${chk.stderr}`);
+    const uninst = spawnSync(process.execPath, [installerPath, '--uninstall', '--target', pluginTarget], { encoding: 'utf8' });
+    assert.equal(uninst.status, 0, `Installer --uninstall failed: ${uninst.stderr}`);
+    assert.equal(fs.existsSync(pluginTarget), false, 'Uninstall must cleanly remove target plugin directory');
+    console.log('PASS: Portable global installer verified (--target, --check, --uninstall)');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 }
 
 async function verifyMcpServerFlow() {
@@ -207,6 +276,7 @@ async function verifyMcpServerFlow() {
 async function main() {
   verifyPreInvocationHook();
   verifyCompilerManualOverride();
+  await verifyPrivacyAndPortableInstaller();
   await verifyMcpServerFlow();
   console.log('\nALL DISPATCH ANTIGRAVITY V1.0 CHECKS PASSED.');
 }

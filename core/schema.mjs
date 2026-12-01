@@ -1,5 +1,5 @@
 /**
- * Host-independent canonical data shapes and validators for DISPATCH.
+ * Host-independent canonical data shapes and validators for EISPATCH.
  * Zero dependency on Antigravity or any other agent host.
  */
 
@@ -20,7 +20,26 @@ export const EDGE_RELATIONS = Object.freeze({
 });
 
 /**
+ * Redact credentials, bearer tokens, API keys, and connection URLs from
+ * discovered capability metadata so secrets never leak into UI tooltips or prompts.
+ * @param {string} text
+ * @returns {string}
+ */
+export function sanitizeMetadataText(text) {
+  return String(text || '')
+    // Redact any http(s)/ws(s) URLs (including userinfo, hostnames, and query tokens)
+    .replace(/\b(?:https?|wss?):\/\/[^\s)\]]+/gi, '[redacted-url]')
+    // Redact common bearer / token / api_key patterns
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/\b(?:api[_-]?key|token|secret|password|passwd|auth)\s*[:=]\s*[^\s,&;)]+/gi, '[redacted-credential]')
+    .replace(/\b(?:sk-[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|AIza[0-9A-Za-z_-]{20,})\b/g, '[redacted-token]')
+    .trim();
+}
+
+/**
  * Normalize a raw capability record from any host adapter into the canonical schema.
+ * Note: `enforceable` defaults to `false` (advisory) unless a host adapter explicitly
+ * confirms an active runtime enforcement hook/policy engine for this capability.
  * @param {object} raw
  * @returns {object}
  */
@@ -31,12 +50,12 @@ export function normalizeCapability(raw) {
     id,
     kind,
     name: String(raw.name || id),
-    description: String(raw.description || '').trim(),
+    description: sanitizeMetadataText(raw.description || ''),
     source: String(raw.source || 'unknown'),
     path: raw.path ? String(raw.path) : null,
     tools: Array.isArray(raw.tools) ? raw.tools.map(String) : [],
     tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
-    enforceable: kind === 'mcp',
+    enforceable: raw.enforceable === true,
     enabled: raw.enabled !== false,
     meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {},
   };
