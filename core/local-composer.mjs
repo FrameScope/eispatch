@@ -152,6 +152,7 @@ export async function startLocalComposerServer(opts) {
           token: sessionToken,
           host: adapter.hostName || 'generic',
           hostLabel,
+          initialPrompt,
         })};</script>`;
         if (html.includes('</head>')) {
           html = html.replace('</head>', `${bootstrapScript}\n</head>`);
@@ -271,7 +272,19 @@ export async function startLocalComposerServer(opts) {
       }
 
       if (req.method === 'POST' && pathname === '/api/revoke-approval') {
-        activeApproval = null;
+        const body = await readJsonBody(req);
+        const tokenToRevoke = typeof body.approvalToken === 'string' ? body.approvalToken : '';
+        if (tokenToRevoke) {
+          consumedTokens.add(tokenToRevoke);
+          if (activeApproval && safeTokenEqual(tokenToRevoke, activeApproval.approvalToken)) {
+            activeApproval = null;
+          }
+        } else {
+          if (activeApproval?.approvalToken) {
+            consumedTokens.add(activeApproval.approvalToken);
+          }
+          activeApproval = null;
+        }
         return sendJson(res, 200, { ok: true });
       }
 

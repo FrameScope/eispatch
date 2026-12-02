@@ -620,14 +620,16 @@ async function verifyMultiHostAdapters() {
       assert.notEqual(loopOut.decision, 'block', `${hookRel} passes through compiled prompt`);
     }
 
-    // Helper to extract injected session token from served composer HTML
-    async function fetchSessionToken(baseUrl) {
+    // Helper to extract injected session metadata from served composer HTML
+    async function fetchLocalSession(baseUrl) {
       const resp = await fetch(baseUrl);
       assert.equal(resp.status, 200);
       const html = await resp.text();
       const m = html.match(/window\.__EISPATCH_LOCAL_SESSION__\s*=\s*(\{[^;]+\});/);
       assert.ok(m, 'HTML contains injected __EISPATCH_LOCAL_SESSION__');
-      return JSON.parse(m[1]).token;
+      assert.ok(html.includes('approvalEpoch') && html.includes('revokeServerApproval'), 'UI includes approval race guard');
+      assert.ok(html.includes('copyWithFallback') && html.includes('showManualCopyFallback'), 'UI includes explicit clipboard failure fallback');
+      return JSON.parse(m[1]);
     }
 
     // 5. Test OpenCode plugin chat.message deterministic stripping + hardened local composer security
@@ -650,7 +652,9 @@ async function verifyMultiHostAdapters() {
     const urlMatch = noticeText.match(/http:\/\/127\.0\.0\.1:\d+/);
     assert.ok(urlMatch, 'OpenCode plugin opened local composer server');
     const composerUrl = urlMatch[0];
-    const ocToken = await fetchSessionToken(composerUrl);
+    const ocSession = await fetchLocalSession(composerUrl);
+    const ocToken = ocSession.token;
+    assert.equal(ocSession.initialPrompt, 'Create a dashboard', 'Captured initialPrompt preserved (not replaced by default calculator)');
 
     // Security checks on local composer HTTP server:
     // (a) Missing session token -> 401
@@ -719,6 +723,25 @@ async function verifyMultiHostAdapters() {
     });
     assert.equal(replayRes.status, 409, 'Replayed approvalToken rejected with 409');
 
+    // (h) Stale server-side approval revocation -> rejected
+    const staleApp = await fetch(`${composerUrl}/api/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nStale race prompt' }),
+    }).then((r) => r.json());
+    const revRes = await fetch(`${composerUrl}/api/revoke-approval`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ approvalToken: staleApp.approvalToken }),
+    });
+    assert.equal(revRes.status, 200);
+    const revokedDisp = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nStale race prompt', approvalToken: staleApp.approvalToken }),
+    });
+    assert.ok(revokedDisp.status === 403 || revokedDisp.status === 409, 'Revoked approvalToken cannot be dispatched');
+
     // Loop prevention in OpenCode plugin
     const loopOutput = { parts: [{ type: 'text', text: '<!-- DISPATCH_COMPILED_PROMPT -->\nDone' }] };
     await ocHooks['chat.message']({ sessionID: 'ses_123' }, loopOutput);
@@ -771,7 +794,9 @@ async function verifyMultiHostAdapters() {
       assert.ok(sc?.composerUrl?.startsWith('http://127.0.0.1:'), `${mcpRel} returns composerUrl`);
 
       // Verify authenticated Approve -> clipboard-fallback dispatch over local HTTP server
-      const tok = await fetchSessionToken(sc.composerUrl);
+      const mcpSess = await fetchLocalSession(sc.composerUrl);
+      assert.equal(mcpSess.initialPrompt, 'Test local composer', `${mcpRel} preserves captured prompt`);
+      const tok = mcpSess.token;
       const fbPrompt = '<!-- DISPATCH_COMPILED_PROMPT -->\nManual copy';
       const fbApp = await fetch(`${sc.composerUrl}/api/approve`, {
         method: 'POST',

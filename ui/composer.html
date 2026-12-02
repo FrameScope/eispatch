@@ -1398,6 +1398,8 @@
         pendingGeneratedPrompt: null,
         manualPromptDirty: false,
         approved: false,
+        approving: false,
+        approvalEpoch: 0,
         approvedText: null,
         approvalToken: null,
         confirmOriginalPending: false,
@@ -1759,7 +1761,7 @@
 
       function syncApprovalUI() {
         el.previewBox.readOnly = state.approved || state.dispatched;
-        el.approveBtn.disabled = state.approved || state.dispatched;
+        el.approveBtn.disabled = state.approved || state.approving || state.dispatched;
         el.editBtn.disabled = !state.approved || state.dispatched;
         el.dispatchBtn.disabled = !state.approved || state.dispatched;
         el.sendOriginalBtn.disabled = state.dispatched;
@@ -1774,6 +1776,11 @@
           el.approvalBadge.className = 'approval-label live';
           el.statusDot.className = 'status-dot approved';
           el.lockHint.textContent = 'Locked for dispatch';
+        } else if (state.approving) {
+          el.approvalBadge.textContent = 'Approving…';
+          el.approvalBadge.className = 'approval-label';
+          el.statusDot.className = 'status-dot';
+          el.lockHint.textContent = 'Locking approval…';
         } else {
           el.approvalBadge.textContent = 'Draft';
           el.approvalBadge.className = 'approval-label';
@@ -1782,19 +1789,72 @@
         }
       }
 
+      function revokeServerApproval(approvalToken = '') {
+        if (!localSession?.token) return;
+        fetch('/api/revoke-approval', {
+          method: 'POST',
+          headers: apiHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(approvalToken ? { approvalToken } : {}),
+        }).catch(() => {});
+      }
+
+      async function copyWithFallback(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            await navigator.clipboard.writeText(text);
+            return { copied: true, method: 'clipboard-api' };
+          } catch {
+            // Fall through to execCommand fallback
+          }
+        }
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          ta.style.pointerEvents = 'none';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          if (ok) return { copied: true, method: 'execCommand' };
+        } catch {
+          // Fall through to explicit manual-copy fallback
+        }
+        return { copied: false, method: 'manual' };
+      }
+
+      function showManualCopyFallback(text, label = 'approved prompt') {
+        if (state.rightCollapsed) {
+          state.rightCollapsed = false;
+          syncDrawers();
+        }
+        if (el.previewBox.value !== text) {
+          el.previewBox.value = text;
+        }
+        el.previewBox.focus();
+        el.previewBox.select();
+        setStatus(
+          `Clipboard access failed. The exact ${label} is selected in Final Prompt — press Ctrl+C / Cmd+C to copy, then paste and submit in your terminal.`,
+          false
+        );
+      }
+
       function invalidateApproval(reason) {
         const wasApproved = state.approved;
+        const wasApproving = state.approving;
+        const prevToken = state.approvalToken;
+        state.approvalEpoch += 1;
         state.approved = false;
+        state.approving = false;
         state.approvedText = null;
         state.approvalToken = null;
         resetOriginalConfirm();
         syncApprovalUI();
-        if (wasApproved && localSession?.token) {
-          fetch('/api/revoke-approval', {
-            method: 'POST',
-            headers: apiHeaders({ 'Content-Type': 'application/json' }),
-            body: '{}',
-          }).catch(() => {});
+        if (wasApproved || wasApproving) {
+          revokeServerApproval(prevToken || '');
         }
         if (wasApproved && reason) {
           setStatus(`Approval cleared (${reason}). Click Approve to lock before dispatching.`);
@@ -2122,8 +2182,7 @@
       function loadPayload(payload, options = {}) {
         state.payload = payload;
         state.dispatched = false;
-        state.approved = false;
-        state.approvedText = null;
+        invalidateApproval('');
         state.nodePositions.clear();
         if (state.mode !== 'mcp-app' && (payload.hostLabel || payload.host)) {
           el.hostBadge.textContent = payload.hostLabel || payload.host;
@@ -3149,10 +3208,7 @@
       });
 
       el.cancelBtn.addEventListener('click', async () => {
-        state.approved = false;
-        state.approvedText = null;
-        resetOriginalConfirm();
-        syncApprovalUI();
+        invalidateApproval('');
         if (state.mode === 'mcp-app' && state.hostCapabilities?.updateModelContext) {
           try {
             await rpcRequest('ui/update-model-context', { content: [] });
@@ -3216,9 +3272,13 @@
             setStatus(res.error || 'Server rejected dispatch.');
             return;
           }
-          if (res.mode === 'clipboard-fallback' && navigator.clipboard?.writeText) {
-            try { await navigator.clipboard.writeText(originalPrompt); } catch {}
-            setStatus(`Clipboard fallback: copied original prompt — paste and submit in your terminal.`, true);
+          if (res.mode === 'clipboard-fallback') {
+            const copyRes = await copyWithFallback(originalPrompt);
+            if (copyRes.copied) {
+              setStatus(`Clipboard fallback: copied original prompt — paste and submit in your terminal.`, true);
+            } else {
+              showManualCopyFallback(originalPrompt, 'original prompt');
+            }
           } else {
             setStatus(res.note || `Original prompt dispatched (${res.mode || 'preview'}).`, true);
           }
@@ -3227,12 +3287,17 @@
 
       // 1. APPROVE: Lock exact finalized prompt without executing
       el.approveBtn.addEventListener('click', async () => {
-        if (state.dispatched) return;
+        if (state.dispatched || state.approved || state.approving) return;
         const exactText = el.previewBox.value;
         if (!exactText || !exactText.trim()) {
           setStatus('Cannot approve an empty prompt.');
           return;
         }
+        const myEpoch = ++state.approvalEpoch;
+        state.approving = true;
+        resetOriginalConfirm();
+        syncApprovalUI();
+
         if (state.mode !== 'mcp-app' && localSession?.token) {
           try {
             const resp = await fetch('/api/approve', {
@@ -3242,18 +3307,41 @@
             });
             const data = await resp.json();
             if (!resp.ok || !data.approvalToken) {
-              setStatus(data.error || 'Server failed to lock approval.');
+              if (state.approvalEpoch === myEpoch) {
+                state.approving = false;
+                syncApprovalUI();
+                setStatus(data.error || 'Server failed to lock approval.');
+              }
+              return;
+            }
+            // Race guard: if user edited, cancelled, cleared, or loaded another prompt while awaiting
+            if (state.approvalEpoch !== myEpoch || state.dispatched || el.previewBox.value !== exactText) {
+              revokeServerApproval(data.approvalToken);
+              if (state.approvalEpoch === myEpoch) {
+                state.approving = false;
+                syncApprovalUI();
+              }
               return;
             }
             state.approvalToken = data.approvalToken;
           } catch (err) {
-            setStatus(`Approval request failed: ${err.message}`);
+            if (state.approvalEpoch === myEpoch) {
+              state.approving = false;
+              syncApprovalUI();
+              setStatus(`Approval request failed: ${err.message}`);
+            }
             return;
           }
         }
+
+        if (state.approvalEpoch !== myEpoch || state.dispatched || el.previewBox.value !== exactText) {
+          state.approving = false;
+          syncApprovalUI();
+          return;
+        }
+        state.approving = false;
         state.approved = true;
         state.approvedText = exactText;
-        resetOriginalConfirm();
         syncApprovalUI();
         setStatus('Prompt approved and locked. Click Dispatch to execute, or Edit to modify.', true);
       });
@@ -3302,9 +3390,13 @@
             setStatus(res.error || 'Dispatch rejected by server.');
             return;
           }
-          if (res.mode === 'clipboard-fallback' && navigator.clipboard?.writeText) {
-            try { await navigator.clipboard.writeText(exactApprovedText); } catch {}
-            setStatus(`Clipboard fallback: approved prompt copied — paste and submit in your terminal.`, true);
+          if (res.mode === 'clipboard-fallback') {
+            const copyRes = await copyWithFallback(exactApprovedText);
+            if (copyRes.copied) {
+              setStatus(`Clipboard fallback: approved prompt copied — paste and submit in your terminal.`, true);
+            } else {
+              showManualCopyFallback(exactApprovedText, 'approved prompt');
+            }
           } else {
             setStatus(res.note || `Approved prompt dispatched (${res.mode || 'preview'}).`, true);
           }
@@ -3504,11 +3596,8 @@
           syncEditingBar();
           el.promptInput.value = entry.originalPrompt || '';
           state.dispatched = false;
-          state.approved = false;
-          state.approvedText = null;
+          invalidateApproval('');
           state.nodePositions.clear();
-          resetOriginalConfirm();
-          syncApprovalUI();
 
           if (Array.isArray(entry.tasks) && entry.tasks.length > 0) {
             state.tasks = entry.tasks.map((t) => ({ ...t }));
@@ -3752,7 +3841,14 @@
             setStatus(`MCP App handshake warning: ${err.message}`);
           }
         } else {
-          el.hostBadge.textContent = 'Preview';
+          if (localSession) {
+            el.hostBadge.textContent = localSession.hostLabel || localSession.host || 'Host';
+            if (typeof localSession.initialPrompt === 'string' && localSession.initialPrompt.trim()) {
+              el.promptInput.value = localSession.initialPrompt.trim();
+            }
+          } else {
+            el.hostBadge.textContent = 'Preview';
+          }
           await callDiscover(el.promptInput.value.trim());
         }
       }

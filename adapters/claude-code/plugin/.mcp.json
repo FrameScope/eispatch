@@ -2,7 +2,7 @@
   "mcpServers": {
     "eispatch": {
       "command": "node",
-      "args": ["../mcp-server.mjs"]
+      "args": ["${CLAUDE_PLUGIN_ROOT}/../mcp-server.mjs"]
     }
   }
 }
