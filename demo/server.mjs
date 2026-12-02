@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Local Preview HTTP Server for DISPATCH Visual Prompt Composer.
+ * Local Preview HTTP Server for EISPATCH Visual Prompt Composer.
  * Lets developers inspect and interact with ui/composer.html in any browser
- * using the exact same host-independent core and Antigravity discovery adapter.
+ * using the exact same host-independent core, Antigravity discovery adapter,
+ * and ~/.eispatch/library.json persistence.
  */
 
 import fs from 'node:fs';
@@ -14,6 +15,18 @@ import { discoverCapabilities } from '../core/discovery.mjs';
 import { recommendCapabilities } from '../core/recommender.mjs';
 import { buildCompositionGraph } from '../core/graph.mjs';
 import { compileDispatchPlan } from '../core/compiler.mjs';
+import {
+  resolveProjectContext,
+  suggestPromptMetadata,
+  listLibrary,
+  savePromptEntry,
+  updatePromptEntry,
+  duplicatePromptEntry,
+  deletePromptEntry,
+  validateEntryCapabilities,
+  exportLibraryJson,
+  importLibraryJson,
+} from '../core/library.mjs';
 import { createAntigravityDiscoveryAdapter } from '../adapters/antigravity/discovery-adapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -42,18 +55,23 @@ function sendJson(res, status, obj) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
+    const reqUrl = new URL(req.url, `http://127.0.0.1:${PORT}`);
+    const pathname = reqUrl.pathname;
+
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
       const html = fs.readFileSync(HTML_PATH, 'utf8');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
       return;
     }
 
-    if (req.method === 'POST' && req.url === '/api/compose') {
+    if (req.method === 'POST' && pathname === '/api/compose') {
       const body = await readJsonBody(req);
       const prompt = String(body.prompt || 'Create a calculator.').trim();
-      const adapter = createAntigravityDiscoveryAdapter({ workspacePath: process.cwd() });
-      const discovery = await discoverCapabilities(adapter);
+      const ws = String(body.workspacePath || '').trim() || process.cwd();
+      const projectContext = resolveProjectContext(body.workspacePath ?? process.cwd());
+      const adapter = createAntigravityDiscoveryAdapter({ workspacePath: ws });
+      const discovery = await discoverCapabilities(adapter, { workspacePath: ws });
       const recs = recommendCapabilities(prompt, discovery.capabilities);
       const graph = buildCompositionGraph(prompt, recs);
       const selected = graph.nodes.filter((n) => n.type === 'capability' && n.selected);
@@ -61,6 +79,8 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         host: discovery.host,
         prompt,
+        projectContext,
+        suggestedMetadata: suggestPromptMetadata(prompt),
         counts: discovery.counts,
         telemetry: discovery.telemetry,
         graph,
@@ -68,18 +88,20 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (req.method === 'POST' && req.url === '/api/compile') {
+    if (req.method === 'POST' && pathname === '/api/compile') {
       const body = await readJsonBody(req);
       const compiled = compileDispatchPlan({
         prompt: body.prompt || '',
         selectedNodes: Array.isArray(body.selectedNodes) ? body.selectedNodes : [],
+        tasks: Array.isArray(body.tasks) ? body.tasks : [],
         globalNotes: body.globalNotes || '',
+        manualFinalPrompt: body.manualFinalPrompt || '',
         host: 'antigravity',
       });
       return sendJson(res, 200, compiled);
     }
 
-    if (req.method === 'POST' && req.url === '/api/dispatch') {
+    if (req.method === 'POST' && pathname === '/api/dispatch') {
       const body = await readJsonBody(req);
       return sendJson(res, 200, {
         dispatchId: `preview_${Date.now()}`,
@@ -87,6 +109,54 @@ const server = http.createServer(async (req, res) => {
         note: 'In live Antigravity MCP App mode, this button invokes ui/message (app.sendMessage) into the active conversation.',
         compiledPromptLength: (body.compiledPrompt || '').length,
       });
+    }
+
+    // ---- Project-Aware Prompt Library Endpoints ----
+    if (req.method === 'GET' && pathname === '/api/library') {
+      const ws = reqUrl.searchParams.get('workspacePath') || process.cwd();
+      return sendJson(res, 200, {
+        ...listLibrary(),
+        projectContext: resolveProjectContext(ws),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/library/save') {
+      const body = await readJsonBody(req);
+      return sendJson(res, 200, savePromptEntry(body.entry || body));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/library/update') {
+      const body = await readJsonBody(req);
+      const result = body.action === 'duplicate'
+        ? duplicatePromptEntry(body.id, body.patch || {})
+        : updatePromptEntry(body.id, body.patch || {});
+      return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/library/delete') {
+      const body = await readJsonBody(req);
+      return sendJson(res, 200, deletePromptEntry(body.id));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/library/validate') {
+      const body = await readJsonBody(req);
+      const library = listLibrary();
+      const entry = library.entries.find((e) => e.id === body.id);
+      if (!entry) return sendJson(res, 404, { error: `Saved prompt not found: ${body.id}` });
+      const ws = String(body.workspacePath || '').trim() || process.cwd();
+      const adapter = createAntigravityDiscoveryAdapter({ workspacePath: ws });
+      const discovery = await discoverCapabilities(adapter, { workspacePath: ws });
+      return sendJson(res, 200, validateEntryCapabilities(entry, discovery.capabilities));
+    }
+
+    if (req.method === 'GET' && pathname === '/api/library/export') {
+      const projectKey = reqUrl.searchParams.get('projectKey') || null;
+      return sendJson(res, 200, { json: exportLibraryJson(undefined, projectKey) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/library/import') {
+      const body = await readJsonBody(req);
+      return sendJson(res, 200, importLibraryJson(body.json || ''));
     }
 
     res.writeHead(404);
@@ -97,5 +167,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`DISPATCH Preview Server listening on http://127.0.0.1:${PORT}`);
+  console.log(`EISPATCH Preview Server listening on http://127.0.0.1:${PORT}`);
 });

@@ -23,6 +23,18 @@ import { compileDispatchPlan } from '../core/compiler.mjs';
 import { discoverCapabilities } from '../core/discovery.mjs';
 import { buildCompositionGraph, buildHierarchicalTasks } from '../core/graph.mjs';
 import { recommendCapabilities, suggestTaskBreakdown, recommendForTasks } from '../core/recommender.mjs';
+import {
+  resolveProjectContext,
+  suggestPromptMetadata,
+  savePromptEntry,
+  listLibrary,
+  updatePromptEntry,
+  duplicatePromptEntry,
+  deletePromptEntry,
+  validateEntryCapabilities,
+  exportLibraryJson,
+  importLibraryJson,
+} from '../core/library.mjs';
 import { createAntigravityDiscoveryAdapter } from '../adapters/antigravity/discovery-adapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -239,6 +251,7 @@ async function verifyMcpServerFlow() {
     assert.ok(html.includes('overwrite-banner') && html.includes('confirm-overwrite-btn') && html.includes('keep-manual-btn'), 'UI must require confirmation before overwriting manual edits');
     assert.ok(html.includes('id="approve-btn"') && html.includes('id="edit-btn"') && html.includes('id="dispatch-btn"'), 'UI must provide separate Approve, Edit, and Dispatch controls');
     assert.ok(html.includes('id="breakdown-btn"') && html.includes('id="add-task-btn"') && html.includes('taskCapInstructions'), 'UI must include optional Break Down Prompt, manual task creation, and independent per-task capability instructions');
+    assert.ok(html.includes('id="drawer-library"') && html.includes('drawer-library collapsed') && html.includes('id="save-prompt-btn"') && html.includes('id="lib-save-changes-btn"') && html.includes('id="lib-save-as-new-btn"'), 'UI must include closed-by-default Prompt Library dock, Save Prompt, Save Changes, and Save as New controls');
     assert.ok(html.includes('invalidateApproval(') && html.includes('const exactApprovedText = state.approvedText'), 'UI must invalidate approval on edits and dispatch exact approvedText');
     assert.ok(html.includes('Confirm Send Original'), 'Send Original Prompt must require explicit user confirmation');
     assert.ok(html.includes('Search MCPs...') && html.includes('Search Skills...') && html.includes('Search Plugins...') && html.includes('Search Subagents...'), 'UI must include 4 searchable multi-select dropdowns');
@@ -391,12 +404,121 @@ async function verifyMcpServerFlow() {
   }
 }
 
+async function verifyProjectAwarePromptLibrary() {
+  console.log('\n=== [STEP 8] Project-Aware Prompt Library (v1.1) ===');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eispatch-lib-'));
+  const libPath = path.join(tmpDir, 'library.json');
+  const projA = path.join(tmpDir, 'ProjectAlpha');
+  const projB = path.join(tmpDir, 'ProjectBeta');
+  fs.mkdirSync(projA, { recursive: true });
+  fs.mkdirSync(projB, { recursive: true });
+
+  try {
+    // 1. Canonical project detection & General fallback
+    const ctxGeneral = resolveProjectContext('');
+    assert.equal(ctxGeneral.projectKey, 'general');
+    assert.equal(ctxGeneral.projectName, 'General');
+
+    const ctxA1 = resolveProjectContext(projA);
+    const ctxA2 = resolveProjectContext(`${projA}${path.sep}`);
+    assert.equal(ctxA1.projectKey, ctxA2.projectKey, 'Canonical workspace path must normalize trailing slashes');
+    assert.equal(ctxA1.projectName, 'ProjectAlpha');
+
+    // 2. Auto title/category/tag suggestions (English + Nepali)
+    const sugEn = suggestPromptMetadata('Create a luxury jewelry website with responsive gallery', { tasks: [{ id: 't1' }] });
+    assert.equal(sugEn.category, 'UI & Frontend');
+    assert.ok(sugEn.tags.includes('breakdown'));
+
+    const sugNe = suggestPromptMetadata('क्याल्कुलेटर बनाउनुहोस्।');
+    assert.equal(sugNe.category, 'UI & Frontend');
+
+    // 3. Save with secret-bearing capability metadata -> verify credential redaction + atomic persistence
+    const saved = savePromptEntry(
+      {
+        workspacePath: projA,
+        originalPrompt: 'Build a luxury jewelry storefront.',
+        tasks: [
+          {
+            id: 'task-1',
+            title: 'Design Gallery',
+            prompt: 'Design filterable jewelry gallery',
+            capabilities: [
+              {
+                capabilityId: 'mcp:secret-mcp',
+                kind: 'mcp',
+                label: 'secret-mcp',
+                description: 'Fetch from https://admin:topsecret@api.example.com?token=ABC123',
+                instruction: 'Use Bearer tok_1234567890abcdef carefully',
+              },
+            ],
+          },
+        ],
+        finalEditedPrompt: '<!-- DISPATCH_COMPILED_PROMPT v1.0 -->\nEdited storefront prompt.',
+        manuallyEdited: true,
+      },
+      libPath
+    );
+    assert.equal(saved.entry.projectName, 'ProjectAlpha');
+    assert.equal(saved.entry.mode, 'breakdown');
+    const rawSaved = fs.readFileSync(libPath, 'utf8');
+    assert.equal(rawSaved.includes('topsecret'), false, 'Saved library must redact credentials');
+    assert.equal(rawSaved.includes('ABC123'), false, 'Saved library must redact URL tokens');
+    assert.equal(rawSaved.includes('tok_1234567890abcdef'), false, 'Saved library must redact Bearer tokens');
+
+    // 4. Save second entry in ProjectBeta & verify Project -> Category -> Prompt hierarchy
+    savePromptEntry(
+      {
+        workspacePath: projB,
+        originalPrompt: 'Write unit tests for payment service.',
+        selectedCapabilities: [
+          { capabilityId: 'skill:verification-loop', kind: 'skill', label: 'verification-loop', instruction: 'Run unit tests.' },
+        ],
+      },
+      libPath
+    );
+    const listed = listLibrary(libPath);
+    assert.equal(listed.totalCount, 2);
+    assert.equal(listed.projects.length, 2);
+
+    // 5. Rename, Save Changes (update), Move to General, Duplicate, Export/Import, Delete
+    const renamed = updatePromptEntry(saved.entry.id, { title: 'Luxury Storefront v2' }, libPath);
+    assert.equal(renamed.entry.title, 'Luxury Storefront v2');
+
+    const moved = updatePromptEntry(saved.entry.id, { projectKey: 'general' }, libPath);
+    assert.equal(moved.entry.projectName, 'General');
+
+    const duped = duplicatePromptEntry(saved.entry.id, {}, libPath);
+    assert.ok(duped.entry.title.endsWith('(Copy)'));
+    assert.equal(listLibrary(libPath).totalCount, 3);
+
+    const exportedJson = exportLibraryJson(libPath);
+    const lib2Path = path.join(tmpDir, 'library-import.json');
+    const imp = importLibraryJson(exportedJson, lib2Path);
+    assert.equal(imp.importedCount, 3);
+
+    // 6. Validate restored capabilities against live host subset (missing capability warning)
+    const validation = validateEntryCapabilities(saved.entry, [
+      { id: 'skill:generative_ui', kind: 'skill', name: 'generative_ui', enabled: true, enforceable: false },
+    ]);
+    assert.equal(validation.valid, false);
+    assert.equal(validation.missingCapabilities.length, 1);
+    assert.equal(validation.missingCapabilities[0].label, 'secret-mcp');
+
+    deletePromptEntry(duped.entry.id, libPath);
+    assert.equal(listLibrary(libPath).totalCount, 2);
+    console.log('PASS: Project detection, categorization, atomic CRUD, credential redaction, import/export, and capability validation');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   verifyPreInvocationHook();
   verifyCompilerManualOverride();
   await verifyPrivacyAndPortableInstaller();
+  await verifyProjectAwarePromptLibrary();
   await verifyMcpServerFlow();
-  console.log('\nALL DISPATCH ANTIGRAVITY V1.0 CHECKS PASSED.');
+  console.log('\nALL DISPATCH ANTIGRAVITY V1.1 CHECKS PASSED.');
 }
 
 main().catch((err) => {

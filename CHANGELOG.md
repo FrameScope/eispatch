@@ -4,6 +4,17 @@ All notable changes to **EISPATCH** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] — 2026-12-02
+
+### Added
+- **Project-Aware Editable Prompt Library (`core/library.mjs`, `ui/composer.html`, `adapters/antigravity/mcp-server.mjs`, `demo/server.mjs`):**
+  - Automatic canonical workspace project detection (`resolveProjectContext`) with **General** fallback.
+  - Automatic **Project → Category → Prompt** organization with deterministic title, category, and tag suggestions.
+  - Local atomic JSON persistence at `~/.eispatch/library.json` (zero dependencies, credential/URL redaction on save & import).
+  - Collapsible **Prompt Library** dock (closed by default) with search, **Save Prompt**, **Save Changes**, **Save as New**, **Load** (restores full graph & manual prompt edits while resetting approval to `Draft`), **Rename**, **Move**, **Duplicate**, **Delete**, and **JSON Import/Export**.
+  - Live capability availability validation (`validateEntryCapabilities`) on prompt restoration.
+- **One-Click Workspace Clear (`ui/composer.html`):** Added **Clear** button to reset the prompt, task breakdown, graph nodes, and approval state.
+
 ## [1.0.0] — 2026-12-01
 
 ### Added

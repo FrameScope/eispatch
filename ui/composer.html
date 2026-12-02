@@ -989,6 +989,188 @@
       color: var(--accent);
       font-weight: 600;
     }
+
+    /* ---- Project-Aware Prompt Library Drawer ---- */
+    .drawer-library {
+      width: 310px;
+      min-width: 240px;
+      max-width: 440px;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      padding: 12px;
+      gap: 10px;
+      flex-shrink: 0;
+      overflow-y: auto;
+      transition: width 0.16s ease, padding 0.16s ease, opacity 0.16s ease;
+    }
+    .drawer-library.collapsed {
+      width: 0 !important;
+      min-width: 0 !important;
+      padding: 0;
+      border-left: none;
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .lib-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .lib-project-pill {
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      border-radius: 6px;
+      padding: 4px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .lib-project-pill strong {
+      color: var(--text-primary);
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .lib-toolbar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .lib-toolbar input {
+      flex: 1;
+      min-width: 0;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 12px;
+    }
+    .save-form {
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      padding: 10px;
+      border-radius: 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hover);
+    }
+    .save-form.visible { display: flex; }
+    .save-form label {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .save-form input,
+    .save-form select {
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .save-form-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .lib-proj-group {
+      border-radius: 8px;
+      background: var(--bg-canvas);
+      margin-bottom: 6px;
+      padding: 4px 6px;
+    }
+    .lib-proj-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 4px;
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+    }
+    .lib-proj-btn:hover { background: var(--bg-hover); }
+    .lib-cat-group {
+      margin: 4px 0 4px 8px;
+      border-left: 1px solid var(--border-hairline);
+      padding-left: 8px;
+    }
+    .lib-cat-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      padding: 3px 0;
+    }
+    .lib-card {
+      padding: 7px 8px;
+      border-radius: 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      margin-bottom: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .lib-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+    .lib-card-meta {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .lib-tag {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-size: 10px;
+    }
+    .lib-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 2px;
+    }
+    .lib-card-actions button {
+      padding: 2px 6px;
+      font-size: 10.5px;
+    }
+    .lib-warn-banner {
+      display: none;
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: var(--warn-soft);
+      border: 1px solid rgba(185, 140, 114, 0.35);
+      font-size: 11px;
+      color: var(--text-primary);
+    }
+    .lib-warn-banner.visible { display: block; }
   </style>
 </head>
 <body>
@@ -1016,6 +1198,7 @@
 
       <div class="top-right">
         <span id="stats-badge" class="quiet-count">0 capabilities</span>
+        <button id="toggle-library-btn" type="button" class="sm ghost" aria-label="Toggle prompt library" data-tip-control="library">Library</button>
         <button id="toggle-right-btn" type="button" class="sm ghost active" aria-label="Toggle final prompt panel" data-tip-control="toggleRight">Prompt</button>
       </div>
     </header>
@@ -1057,6 +1240,7 @@
             <span id="manual-edit-badge" class="manual-pill">Manual</span>
           </div>
           <div class="inspector-tools">
+            <button id="save-prompt-btn" type="button" class="sm ghost" data-tip-control="savePrompt">Save Prompt</button>
             <button id="regenerate-btn" type="button" class="sm ghost" data-tip-control="regenerate">Regenerate</button>
             <button id="expand-right-btn" type="button" class="sm ghost" data-tip-control="expand">Expand</button>
           </div>
@@ -1081,6 +1265,70 @@
           <span id="control-summary">0 selected</span>
           <span id="lock-hint">Editable</span>
         </div>
+      </aside>
+
+      <aside class="drawer-library collapsed" id="drawer-library" aria-label="Project-Aware Prompt Library">
+        <div class="lib-header">
+          <h2 class="rail-label">Prompt Library</h2>
+          <div style="display:flex;gap:4px;">
+            <button id="lib-new-save-btn" type="button" class="sm accent-outline">+ Save</button>
+            <button id="lib-export-btn" type="button" class="sm ghost" title="Export library JSON">Export</button>
+            <button id="lib-import-btn" type="button" class="sm ghost" title="Import library JSON">Import</button>
+            <input id="lib-import-file" type="file" accept=".json,application/json" style="display:none;" />
+          </div>
+        </div>
+
+        <div class="lib-project-pill">
+          <span>Active Project:</span>
+          <strong id="lib-active-project">General</strong>
+        </div>
+
+        <div id="lib-warn-banner" class="lib-warn-banner" role="status"></div>
+
+        <div id="lib-editing-bar" class="active-target-banner" style="display:none;margin:0;">
+          <span id="lib-editing-label">Editing: —</span>
+          <div style="display:flex;gap:4px;">
+            <button id="lib-save-changes-btn" type="button" class="sm primary">Save Changes</button>
+            <button id="lib-save-as-new-btn" type="button" class="sm ghost">Save as New</button>
+          </div>
+        </div>
+
+        <div id="save-form" class="save-form" aria-label="Save prompt composition">
+          <label>
+            Title
+            <input id="save-title-input" type="text" placeholder="Prompt title..." />
+          </label>
+          <label>
+            Category
+            <select id="save-category-select">
+              <option value="UI & Frontend">UI &amp; Frontend</option>
+              <option value="Testing & QA">Testing &amp; QA</option>
+              <option value="Architecture & Refactoring">Architecture &amp; Refactoring</option>
+              <option value="Documentation">Documentation</option>
+              <option value="Research & Analysis">Research &amp; Analysis</option>
+              <option value="Automation & Tooling">Automation &amp; Tooling</option>
+              <option value="General">General</option>
+            </select>
+          </label>
+          <label>
+            Tags (comma-separated)
+            <input id="save-tags-input" type="text" placeholder="ui, responsive, calculator" />
+          </label>
+          <label>
+            Project Scope
+            <select id="save-project-select"></select>
+          </label>
+          <div class="save-form-actions">
+            <button id="save-cancel-btn" type="button" class="sm ghost">Cancel</button>
+            <button id="save-confirm-btn" type="button" class="sm primary">Save Prompt</button>
+          </div>
+        </div>
+
+        <div class="lib-toolbar">
+          <input id="lib-search-input" type="search" placeholder="Search saved prompts..." aria-label="Search saved prompts" />
+        </div>
+
+        <div id="library-tree" aria-live="polite"></div>
       </aside>
     </main>
 
@@ -1156,6 +1404,16 @@
         leftCollapsed: false,
         rightCollapsed: false,
         rightExpanded: false,
+        libraryCollapsed: true,
+
+        // Project-Aware Prompt Library state
+        projectContext: { projectKey: 'general', projectName: 'General', canonicalPath: null },
+        suggestedMetadata: null,
+        libraryData: { totalCount: 0, projects: [], entries: [] },
+        librarySearch: '',
+        collapsedProjects: new Set(),
+        editingEntryId: null,
+        editingEntryMeta: null,
 
         // Hierarchical prompt breakdown state (empty = Simple Mode)
         tasks: [],
@@ -1180,9 +1438,31 @@
         addTaskBtn: document.getElementById('add-task-btn'),
         activeTaskBanner: document.getElementById('active-task-banner'),
         toggleLeftBtn: document.getElementById('toggle-left-btn'),
+        toggleLibraryBtn: document.getElementById('toggle-library-btn'),
         toggleRightBtn: document.getElementById('toggle-right-btn'),
         drawerLeft: document.getElementById('drawer-left'),
+        drawerLibrary: document.getElementById('drawer-library'),
         drawerRight: document.getElementById('drawer-right'),
+        savePromptBtn: document.getElementById('save-prompt-btn'),
+        libNewSaveBtn: document.getElementById('lib-new-save-btn'),
+        libExportBtn: document.getElementById('lib-export-btn'),
+        libImportBtn: document.getElementById('lib-import-btn'),
+        libImportFile: document.getElementById('lib-import-file'),
+        libActiveProject: document.getElementById('lib-active-project'),
+        libWarnBanner: document.getElementById('lib-warn-banner'),
+        libEditingBar: document.getElementById('lib-editing-bar'),
+        libEditingLabel: document.getElementById('lib-editing-label'),
+        libSaveChangesBtn: document.getElementById('lib-save-changes-btn'),
+        libSaveAsNewBtn: document.getElementById('lib-save-as-new-btn'),
+        saveForm: document.getElementById('save-form'),
+        saveTitleInput: document.getElementById('save-title-input'),
+        saveCategorySelect: document.getElementById('save-category-select'),
+        saveTagsInput: document.getElementById('save-tags-input'),
+        saveProjectSelect: document.getElementById('save-project-select'),
+        saveCancelBtn: document.getElementById('save-cancel-btn'),
+        saveConfirmBtn: document.getElementById('save-confirm-btn'),
+        libSearchInput: document.getElementById('lib-search-input'),
+        libraryTree: document.getElementById('library-tree'),
         resizerLeft: document.getElementById('resizer-left'),
         resizerRight: document.getElementById('resizer-right'),
         expandRightBtn: document.getElementById('expand-right-btn'),
@@ -1255,6 +1535,16 @@
           title: 'Final Prompt',
           body: 'Show or hide the editable final prompt preview panel.',
           bodyNe: 'अन्तिम प्रम्प्ट सम्पादन प्यानल देखाउनुहोस् वा लुकाउनुहोस्।',
+        },
+        library: {
+          title: 'Prompt Library',
+          body: 'Open your project-aware saved prompt library (~/.eispatch/library.json) with import/export.',
+          bodyNe: 'तपाईंको सुरक्षित गरिएका प्रम्प्टहरूको लाइब्रेरी खोल्नुहोस्।',
+        },
+        savePrompt: {
+          title: 'Save Prompt',
+          body: 'Save the current prompt, task breakdown, capabilities, and edited instructions into your local library.',
+          bodyNe: 'हालको प्रम्प्ट, कार्य खण्डहरू र क्षमताहरू स्थानीय लाइब्रेरीमा सुरक्षित गर्नुहोस्।',
         },
         analyze: {
           title: 'Analyze Prompt',
@@ -1520,6 +1810,9 @@
         el.resizerRight.classList.toggle('hidden', state.rightCollapsed);
         el.toggleRightBtn.classList.toggle('active', !state.rightCollapsed);
         el.expandRightBtn.textContent = state.rightExpanded ? 'Compact' : 'Expand';
+
+        el.drawerLibrary.classList.toggle('collapsed', state.libraryCollapsed);
+        el.toggleLibraryBtn.classList.toggle('active', !state.libraryCollapsed);
 
         requestAnimationFrame(() => fitGraphToView());
       }
@@ -1814,6 +2107,9 @@
         state.approved = false;
         state.approvedText = null;
         state.nodePositions.clear();
+        state.projectContext = payload.projectContext || { projectKey: 'general', projectName: 'General', canonicalPath: null };
+        state.suggestedMetadata = payload.suggestedMetadata || null;
+        el.libActiveProject.textContent = state.projectContext.projectName || 'General';
         state.tasks = Array.isArray(payload.tasks) ? payload.tasks : [];
         state.activeTaskId = state.tasks.length > 0 ? state.tasks[0].id : null;
         state.nextTaskSeq = state.tasks.length + 1;
@@ -2803,6 +3099,9 @@
 
       el.clearWorkspaceBtn.addEventListener('click', () => {
         hideTooltip();
+        state.editingEntryId = null;
+        state.editingEntryMeta = null;
+        syncEditingBar();
         el.promptInput.value = '';
         state.tasks = [];
         state.activeTaskId = null;
@@ -2925,6 +3224,415 @@
           }).then((r) => r.json());
           setStatus(`Approved prompt recorded locally (preview). Dispatch ID: ${res.dispatchId}`, true);
         }
+      });
+
+      // ---- Project-Aware Prompt Library Logic ----
+      async function libraryApi(op, payload = {}) {
+        if (state.mode === 'mcp-app') {
+          const toolMap = {
+            list: 'dispatch_library_list',
+            save: 'dispatch_library_save',
+            update: 'dispatch_library_update',
+            delete: 'dispatch_library_delete',
+            validate: 'dispatch_library_validate',
+            export: 'dispatch_library_export',
+            import: 'dispatch_library_import',
+          };
+          const res = await rpcRequest('tools/call', {
+            name: toolMap[op],
+            arguments: payload,
+          });
+          return res?.structuredContent || {};
+        }
+
+        if (op === 'list') {
+          const ws = encodeURIComponent(state.projectContext?.canonicalPath || '');
+          return fetch(`/api/library?workspacePath=${ws}`).then((r) => r.json());
+        }
+        if (op === 'export') {
+          const pk = payload.projectKey ? `?projectKey=${encodeURIComponent(payload.projectKey)}` : '';
+          return fetch(`/api/library/export${pk}`).then((r) => r.json());
+        }
+        return fetch(`/api/library/${op}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).then((r) => r.json());
+      }
+
+      async function refreshLibrary() {
+        try {
+          const data = await libraryApi('list', {
+            workspacePath: state.projectContext?.canonicalPath || '',
+          });
+          state.libraryData = data;
+          if (data.projectContext) {
+            state.projectContext = data.projectContext;
+            el.libActiveProject.textContent = data.projectContext.projectName || 'General';
+          }
+          renderLibraryTree();
+        } catch (err) {
+          setStatus(`Library load warning: ${err.message}`);
+        }
+      }
+
+      function openSaveForm(forceNew = false) {
+        const promptText = el.promptInput.value.trim();
+        if (!promptText) {
+          setStatus('Enter a prompt before saving to the library.');
+          return;
+        }
+        state.libraryCollapsed = false;
+        syncDrawers();
+
+        if (!forceNew && state.editingEntryId && state.editingEntryMeta) {
+          el.saveTitleInput.value = state.editingEntryMeta.title || 'Saved Prompt';
+          el.saveCategorySelect.value = state.editingEntryMeta.category || 'General';
+          el.saveTagsInput.value = (state.editingEntryMeta.tags || []).join(', ');
+          el.saveConfirmBtn.textContent = 'Save Changes';
+        } else {
+          // Populate auto-suggested title, category, tags, and project scope
+          const cleanFirst = promptText.split(/[.\n;।]/)[0].trim().split(/\s+/).slice(0, 6).join(' ');
+          const sug = state.suggestedMetadata || { title: cleanFirst, category: 'General', tags: [] };
+          el.saveTitleInput.value = forceNew && state.editingEntryMeta
+            ? `${state.editingEntryMeta.title} (Copy)`
+            : (sug.title || cleanFirst || 'Saved Prompt');
+          el.saveCategorySelect.value = sug.category || 'General';
+          el.saveTagsInput.value = (sug.tags || []).join(', ');
+          el.saveConfirmBtn.textContent = forceNew ? 'Save as New' : 'Save Prompt';
+        }
+        el.saveForm.dataset.saveMode = forceNew ? 'new' : (state.editingEntryId ? 'update' : 'new');
+
+        el.saveProjectSelect.innerHTML = '';
+        if (state.projectContext?.canonicalPath) {
+          const optProj = document.createElement('option');
+          optProj.value = 'active';
+          optProj.textContent = `${state.projectContext.projectName} (Detected)`;
+          el.saveProjectSelect.appendChild(optProj);
+        }
+        const optGen = document.createElement('option');
+        optGen.value = 'general';
+        optGen.textContent = 'General';
+        el.saveProjectSelect.appendChild(optGen);
+
+        el.saveForm.classList.add('visible');
+        el.saveTitleInput.focus();
+      }
+
+      function syncEditingBar() {
+        if (state.editingEntryId && state.editingEntryMeta) {
+          el.libEditingBar.style.display = 'flex';
+          el.libEditingLabel.textContent = `Editing: ${state.editingEntryMeta.title}`;
+        } else {
+          el.libEditingBar.style.display = 'none';
+          el.libEditingLabel.textContent = '';
+        }
+      }
+
+      async function saveCurrentPrompt(overrideMode = null) {
+        const originalPrompt = el.promptInput.value.trim();
+        if (!originalPrompt) return;
+
+        const saveMode = overrideMode || el.saveForm.dataset.saveMode || 'new';
+        const isUpdate = saveMode === 'update' && Boolean(state.editingEntryId);
+
+        const useGeneral = el.saveProjectSelect.value === 'general' || !state.projectContext?.canonicalPath;
+        const selectedCapabilities = (state.payload?.graph?.nodes || [])
+          .filter((n) => n.type === 'capability' && n.selected)
+          .map((n) => ({
+            capabilityId: n.capabilityId,
+            kind: n.kind,
+            label: n.label,
+            description: n.description || '',
+            tools: n.tools || [],
+            enforceable: n.enforceable === true,
+            instruction: state.editedInstructions.get(n.capabilityId) ?? n.instruction ?? '',
+            order: n.order ?? 1,
+          }));
+
+        const tasksToSave = state.tasks.map((t) => ({
+          ...t,
+          capabilities: (t.capabilities || []).map((c) => {
+            const key = `${t.id}::${c.capabilityId}`;
+            return {
+              ...c,
+              instruction: state.taskCapInstructions.get(key) ?? c.instruction ?? '',
+            };
+          }),
+        }));
+
+        const formVisible = el.saveForm.classList.contains('visible');
+        const title = formVisible
+          ? el.saveTitleInput.value.trim()
+          : (isUpdate ? state.editingEntryMeta?.title : undefined);
+        const category = formVisible
+          ? el.saveCategorySelect.value
+          : (isUpdate ? state.editingEntryMeta?.category : undefined);
+        const tags = formVisible
+          ? el.saveTagsInput.value.split(',').map((s) => s.trim()).filter(Boolean)
+          : (isUpdate ? state.editingEntryMeta?.tags : undefined);
+
+        const entry = {
+          ...(isUpdate ? { id: state.editingEntryId } : {}),
+          ...(title ? { title } : {}),
+          ...(category ? { category } : {}),
+          ...(tags ? { tags } : {}),
+          workspacePath: useGeneral ? '' : (state.projectContext?.canonicalPath || ''),
+          projectKey: useGeneral ? 'general' : state.projectContext.projectKey,
+          projectName: useGeneral ? 'General' : state.projectContext.projectName,
+          originalPrompt,
+          tasks: tasksToSave,
+          selectedCapabilities,
+          finalEditedPrompt: el.previewBox.value,
+          manuallyEdited: state.manualPromptDirty,
+        };
+
+        const res = await libraryApi('save', { entry });
+        state.libraryData = res.library || state.libraryData;
+        if (res.entry) {
+          state.editingEntryId = res.entry.id;
+          state.editingEntryMeta = res.entry;
+          syncEditingBar();
+        }
+        el.saveForm.classList.remove('visible');
+        renderLibraryTree();
+        setStatus(
+          isUpdate
+            ? `Saved changes to "${res.entry?.title || title}".`
+            : `Saved "${res.entry?.title || title}" as new library entry.`,
+          true
+        );
+      }
+
+      async function loadSavedPrompt(entryId) {
+        try {
+          const validation = await libraryApi('validate', {
+            id: entryId,
+            workspacePath: state.projectContext?.canonicalPath || '',
+          });
+          const entry = validation.entry;
+          if (!entry) return;
+
+          // Restore into composer — ALWAYS reset to Unapproved / Draft!
+          state.editingEntryId = entry.id;
+          state.editingEntryMeta = entry;
+          syncEditingBar();
+          el.promptInput.value = entry.originalPrompt || '';
+          state.dispatched = false;
+          state.approved = false;
+          state.approvedText = null;
+          state.nodePositions.clear();
+          resetOriginalConfirm();
+          syncApprovalUI();
+
+          if (Array.isArray(entry.tasks) && entry.tasks.length > 0) {
+            state.tasks = entry.tasks.map((t) => ({ ...t }));
+            state.activeTaskId = state.tasks[0].id;
+            state.nextTaskSeq = state.tasks.length + 1;
+            for (const t of state.tasks) {
+              for (const c of t.capabilities || []) {
+                state.taskCapInstructions.set(`${t.id}::${c.capabilityId}`, c.instruction || '');
+              }
+            }
+          } else {
+            state.tasks = [];
+            state.activeTaskId = null;
+            const savedMap = new Map(
+              (entry.selectedCapabilities || []).map((c) => [c.capabilityId, c])
+            );
+            for (const node of state.payload?.graph?.nodes || []) {
+              if (node.type !== 'capability') continue;
+              const match = savedMap.get(node.capabilityId);
+              node.selected = Boolean(match);
+              if (match) {
+                node.instruction = match.instruction || node.instruction;
+                state.editedInstructions.set(node.capabilityId, node.instruction);
+              }
+            }
+          }
+
+          syncTaskControlsUI();
+          renderDropdowns();
+          renderGraph({ autoLayout: true });
+
+          if (entry.manuallyEdited && entry.finalEditedPrompt) {
+            el.previewBox.value = entry.finalEditedPrompt;
+            setManualDirty(true);
+          } else {
+            syncPreviewRealtime({ forceOverwrite: true });
+          }
+
+          if (validation.missingCapabilities && validation.missingCapabilities.length > 0) {
+            const names = validation.missingCapabilities.map((m) => m.label).join(', ');
+            el.libWarnBanner.textContent = `Missing in current host: ${names}. Review before approving.`;
+            el.libWarnBanner.classList.add('visible');
+          } else {
+            el.libWarnBanner.classList.remove('visible');
+          }
+
+          setStatus(`Loaded "${entry.title}". Review and click Approve before dispatching.`);
+        } catch (err) {
+          setStatus(`Failed to load prompt: ${err.message}`);
+        }
+      }
+
+      function renderLibraryTree() {
+        const projects = state.libraryData?.projects || [];
+        const q = (state.librarySearch || '').trim().toLowerCase();
+        el.libraryTree.innerHTML = '';
+
+        let renderedAny = false;
+
+        for (const proj of projects) {
+          const filteredCats = (proj.categories || [])
+            .map((cat) => ({
+              category: cat.category,
+              prompts: (cat.prompts || []).filter((p) => {
+                if (!q) return true;
+                const hay = `${p.title} ${p.originalPrompt} ${p.category} ${(p.tags || []).join(' ')} ${proj.projectName}`.toLowerCase();
+                return hay.includes(q);
+              }),
+            }))
+            .filter((cat) => cat.prompts.length > 0);
+
+          if (filteredCats.length === 0) continue;
+          renderedAny = true;
+
+          const isCollapsed = state.collapsedProjects.has(proj.projectKey);
+          const groupDiv = document.createElement('div');
+          groupDiv.className = 'lib-proj-group';
+
+          const count = filteredCats.reduce((sum, c) => sum + c.prompts.length, 0);
+          const projBtn = document.createElement('button');
+          projBtn.type = 'button';
+          projBtn.className = 'lib-proj-btn';
+          projBtn.innerHTML = `
+            <span>${isCollapsed ? '▸' : '▾'} ${escapeHtml(proj.projectName)}</span>
+            <span class="cat-count">${count}</span>
+          `;
+          projBtn.addEventListener('click', () => {
+            if (state.collapsedProjects.has(proj.projectKey)) {
+              state.collapsedProjects.delete(proj.projectKey);
+            } else {
+              state.collapsedProjects.add(proj.projectKey);
+            }
+            renderLibraryTree();
+          });
+          groupDiv.appendChild(projBtn);
+
+          if (!isCollapsed) {
+            for (const cat of filteredCats) {
+              const catDiv = document.createElement('div');
+              catDiv.className = 'lib-cat-group';
+              catDiv.innerHTML = `<div class="lib-cat-label">${escapeHtml(cat.category)}</div>`;
+
+              for (const entry of cat.prompts) {
+                const card = document.createElement('div');
+                card.className = 'lib-card';
+                const dateLabel = entry.updatedAt ? entry.updatedAt.slice(0, 10) : '';
+                const tagsHtml = (entry.tags || [])
+                  .slice(0, 4)
+                  .map((t) => `<span class="lib-tag">${escapeHtml(t)}</span>`)
+                  .join('');
+
+                card.innerHTML = `
+                  <div class="lib-card-title">${escapeHtml(entry.title)}</div>
+                  <div class="lib-card-meta">
+                    <span>${escapeHtml(entry.mode === 'breakdown' ? `${(entry.tasks || []).length} tasks` : 'Simple')}</span>
+                    ${dateLabel ? `<span>· ${escapeHtml(dateLabel)}</span>` : ''}
+                    ${tagsHtml}
+                  </div>
+                  <div class="lib-card-actions">
+                    <button type="button" data-act="load" class="accent-outline">Load</button>
+                    <button type="button" data-act="rename" class="ghost">Rename</button>
+                    <button type="button" data-act="move" class="ghost">Move</button>
+                    <button type="button" data-act="dup" class="ghost">Dup</button>
+                    <button type="button" data-act="del" class="ghost-danger">Del</button>
+                  </div>
+                `;
+
+                card.querySelector('[data-act="load"]').addEventListener('click', () => loadSavedPrompt(entry.id));
+                card.querySelector('[data-act="rename"]').addEventListener('click', async () => {
+                  const nextTitle = window.prompt('Rename saved prompt:', entry.title);
+                  if (!nextTitle || !nextTitle.trim()) return;
+                  const res = await libraryApi('update', { id: entry.id, patch: { title: nextTitle.trim() } });
+                  state.libraryData = res.library || state.libraryData;
+                  renderLibraryTree();
+                });
+                card.querySelector('[data-act="move"]').addEventListener('click', async () => {
+                  const targetIsGeneral = entry.projectKey !== 'general';
+                  const patch = targetIsGeneral || !state.projectContext?.canonicalPath
+                    ? { projectKey: 'general', projectName: 'General' }
+                    : { workspacePath: state.projectContext.canonicalPath };
+                  const res = await libraryApi('update', { id: entry.id, patch });
+                  state.libraryData = res.library || state.libraryData;
+                  renderLibraryTree();
+                  setStatus(`Moved "${entry.title}" to ${res.entry?.projectName || 'General'}.`);
+                });
+                card.querySelector('[data-act="dup"]').addEventListener('click', async () => {
+                  const res = await libraryApi('update', { action: 'duplicate', id: entry.id });
+                  state.libraryData = res.library || state.libraryData;
+                  renderLibraryTree();
+                });
+                card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+                  const res = await libraryApi('delete', { id: entry.id });
+                  state.libraryData = res.library || state.libraryData;
+                  renderLibraryTree();
+                });
+
+                catDiv.appendChild(card);
+              }
+              groupDiv.appendChild(catDiv);
+            }
+          }
+
+          el.libraryTree.appendChild(groupDiv);
+        }
+
+        if (!renderedAny) {
+          el.libraryTree.innerHTML = '<div class="empty-filter">No saved prompts match. Click + Save to store your first prompt.</div>';
+        }
+      }
+
+      el.toggleLibraryBtn.addEventListener('click', () => {
+        state.libraryCollapsed = !state.libraryCollapsed;
+        syncDrawers();
+        if (!state.libraryCollapsed) refreshLibrary();
+      });
+
+      el.savePromptBtn.addEventListener('click', () => openSaveForm(false));
+      el.libNewSaveBtn.addEventListener('click', () => openSaveForm(true));
+      el.libSaveChangesBtn.addEventListener('click', () => saveCurrentPrompt('update'));
+      el.libSaveAsNewBtn.addEventListener('click', () => openSaveForm(true));
+      el.saveCancelBtn.addEventListener('click', () => el.saveForm.classList.remove('visible'));
+      el.saveConfirmBtn.addEventListener('click', () => saveCurrentPrompt());
+      el.libSearchInput.addEventListener('input', (e) => {
+        state.librarySearch = e.target.value;
+        renderLibraryTree();
+      });
+
+      el.libExportBtn.addEventListener('click', async () => {
+        const res = await libraryApi('export', {});
+        const blob = new Blob([res.json || '{}'], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'eispatch-library.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        setStatus('Exported Prompt Library JSON.', true);
+      });
+
+      el.libImportBtn.addEventListener('click', () => el.libImportFile.click());
+      el.libImportFile.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        const res = await libraryApi('import', { json: text });
+        state.libraryData = res.library || state.libraryData;
+        renderLibraryTree();
+        el.libImportFile.value = '';
+        setStatus(`Imported ${res.importedCount || 0} saved prompts.`, true);
       });
 
       // ---- Boot ----

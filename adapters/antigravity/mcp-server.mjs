@@ -20,6 +20,18 @@ import { discoverCapabilities } from '../../core/discovery.mjs';
 import { recommendCapabilities, suggestTaskBreakdown, recommendForTasks } from '../../core/recommender.mjs';
 import { buildCompositionGraph, buildHierarchicalTasks } from '../../core/graph.mjs';
 import { compileDispatchPlan } from '../../core/compiler.mjs';
+import {
+  resolveProjectContext,
+  suggestPromptMetadata,
+  listLibrary,
+  savePromptEntry,
+  updatePromptEntry,
+  duplicatePromptEntry,
+  deletePromptEntry,
+  validateEntryCapabilities,
+  exportLibraryJson,
+  importLibraryJson,
+} from '../../core/library.mjs';
 import { createAntigravityDiscoveryAdapter } from './discovery-adapter.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -129,6 +141,98 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'dispatch_library_list',
+    title: 'List Saved Prompt Library',
+    description: 'App-only tool to list saved prompt compositions organized by Project -> Category -> Prompt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workspacePath: { type: 'string' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'dispatch_library_save',
+    title: 'Save Prompt to Library',
+    description: 'App-only tool to save or update a prompt composition in ~/.eispatch/library.json.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entry: { type: 'object' },
+      },
+      required: ['entry'],
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'dispatch_library_update',
+    title: 'Update Saved Prompt',
+    description: 'App-only tool to rename, edit, move, or duplicate a saved prompt entry.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string' },
+        id: { type: 'string' },
+        patch: { type: 'object' },
+      },
+      required: ['id'],
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'dispatch_library_delete',
+    title: 'Delete Saved Prompt',
+    description: 'App-only tool to delete a saved prompt entry.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+      },
+      required: ['id'],
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'dispatch_library_validate',
+    title: 'Validate Saved Prompt Capabilities',
+    description: 'App-only tool to check saved prompt capabilities against live installed host capabilities.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        workspacePath: { type: 'string' },
+      },
+      required: ['id'],
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'dispatch_library_export',
+    title: 'Export Prompt Library JSON',
+    description: 'App-only tool to export saved prompt library entries as JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectKey: { type: 'string' },
+      },
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  {
+    name: 'dispatch_library_import',
+    title: 'Import Prompt Library JSON',
+    description: 'App-only tool to import saved prompt entries from JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        json: { type: 'string' },
+      },
+      required: ['json'],
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
 ];
 
 function send(msg) {
@@ -143,10 +247,12 @@ function sendError(id, code, message) {
   send({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
-async function buildComposerPayload(prompt = '', workspacePath = process.cwd(), hostTasks = null) {
+async function buildComposerPayload(prompt = '', workspacePath = '', hostTasks = null) {
   const effectivePrompt = String(prompt || '').trim() || 'Create a calculator.';
-  const adapter = createAntigravityDiscoveryAdapter({ workspacePath });
-  const discovery = await discoverCapabilities(adapter, { workspacePath });
+  const effectiveWorkspace = String(workspacePath || '').trim() || process.cwd();
+  const projectContext = resolveProjectContext(workspacePath || '');
+  const adapter = createAntigravityDiscoveryAdapter({ workspacePath: effectiveWorkspace });
+  const discovery = await discoverCapabilities(adapter, { workspacePath: effectiveWorkspace });
   const recommendations = recommendCapabilities(effectivePrompt, discovery.capabilities);
   const graph = buildCompositionGraph(effectivePrompt, recommendations);
 
@@ -167,6 +273,8 @@ async function buildComposerPayload(prompt = '', workspacePath = process.cwd(), 
   return {
     host: discovery.host,
     prompt: effectivePrompt,
+    projectContext,
+    suggestedMetadata: suggestPromptMetadata(effectivePrompt, { tasks }),
     counts: discovery.counts,
     telemetry: discovery.telemetry,
     graph,
@@ -307,6 +415,75 @@ async function handleRequest(req) {
           return sendResult(id, {
             content: [{ type: 'text', text: compiled.compiledPrompt }],
             structuredContent: compiled,
+          });
+        }
+
+        if (toolName === 'dispatch_library_list') {
+          const library = listLibrary();
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Loaded ${library.totalCount} saved prompts.` }],
+            structuredContent: {
+              ...library,
+              projectContext: resolveProjectContext(args.workspacePath || ''),
+            },
+          });
+        }
+
+        if (toolName === 'dispatch_library_save') {
+          const result = savePromptEntry(args.entry || {});
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Saved prompt "${result.entry.title}" (${result.entry.id}).` }],
+            structuredContent: result,
+          });
+        }
+
+        if (toolName === 'dispatch_library_update') {
+          const result = args.action === 'duplicate'
+            ? duplicatePromptEntry(args.id, args.patch || {})
+            : updatePromptEntry(args.id, args.patch || {});
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Updated prompt "${result.entry.title}".` }],
+            structuredContent: result,
+          });
+        }
+
+        if (toolName === 'dispatch_library_delete') {
+          const result = deletePromptEntry(args.id);
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Deleted prompt ${result.deletedId}.` }],
+            structuredContent: result,
+          });
+        }
+
+        if (toolName === 'dispatch_library_validate') {
+          const library = listLibrary();
+          const entry = library.entries.find((e) => e.id === args.id);
+          if (!entry) {
+            return sendError(id, -32602, `Saved prompt not found: ${args.id}`);
+          }
+          const ws = String(args.workspacePath || '').trim() || process.cwd();
+          const adapter = createAntigravityDiscoveryAdapter({ workspacePath: ws });
+          const discovery = await discoverCapabilities(adapter, { workspacePath: ws });
+          const validation = validateEntryCapabilities(entry, discovery.capabilities);
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Validated "${entry.title}" (${validation.missingCapabilities.length} missing).` }],
+            structuredContent: validation,
+          });
+        }
+
+        if (toolName === 'dispatch_library_export') {
+          const json = exportLibraryJson(undefined, args.projectKey || null);
+          return sendResult(id, {
+            content: [{ type: 'text', text: json }],
+            structuredContent: { json },
+          });
+        }
+
+        if (toolName === 'dispatch_library_import') {
+          const result = importLibraryJson(args.json || '');
+          return sendResult(id, {
+            content: [{ type: 'text', text: `Imported ${result.importedCount} prompts.` }],
+            structuredContent: result,
           });
         }
 

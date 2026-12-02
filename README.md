@@ -26,6 +26,7 @@
 
 - **Interactive Visual Canvas:** Pan, zoom, drag nodes, auto-align, and fit-to-view with live-anchored Bezier connectors and resizable, collapsible panels.
 - **Optional Prompt Breakdown:** Click **Break Down** (or let your host agent pre-suggest task sections) to split complex prompts into editable tasks (`Original Prompt → Tasks → Capabilities`). Add, rename, edit, reorder, merge, or remove tasks, and assign the same capability across multiple tasks with independent instructions.
+- **Project-Aware Prompt Library:** Click **Save Prompt** or **Library** to store reusable prompts locally in `~/.eispatch/library.json` (atomic writes), organized automatically as **Project → Category → Prompt** with auto-suggested titles, categories, tags, search, rename, edit (**Save Changes** / **Save as New**), move, duplicate, delete, JSON import/export, and capability availability validation on reload.
 - **Grounded Capability Discovery:** Automatically discovers installed MCP servers, skills (`SKILL.md`), plugins, and subagents from your host environment and enriches tooltips from real metadata and tool schemas (never fabricated).
 - **Searchable, Optional Selectors:** Filter across **MCP Servers**, **Skills**, **Plugins**, and **Bots / Subagents** with highlighted recommendations (`★`) and zero mandatory categories.
 - **Explicit `Edit · Approve · Dispatch` Safety Flow:**
