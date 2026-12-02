@@ -1,6 +1,6 @@
 {
   "name": "eispatch",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "EISPATCH — Easy Dispatch: Visual Prompt Composer for Antigravity and agentic coding hosts",

@@ -1381,6 +1381,15 @@
         return cs.getPropertyValue(varMap[kind] || '--accent').trim() || '#B98C72';
       }
 
+      const localSession = window.__EISPATCH_LOCAL_SESSION__ || null;
+      function apiHeaders(extra = {}) {
+        const headers = { ...extra };
+        if (localSession?.token) {
+          headers['X-EISPATCH-Token'] = localSession.token;
+        }
+        return headers;
+      }
+
       const state = {
         mode: window.parent !== window ? 'mcp-app' : 'standalone',
         hostCapabilities: {},
@@ -1390,6 +1399,7 @@
         manualPromptDirty: false,
         approved: false,
         approvedText: null,
+        approvalToken: null,
         confirmOriginalPending: false,
         dispatched: false,
 
@@ -1776,8 +1786,16 @@
         const wasApproved = state.approved;
         state.approved = false;
         state.approvedText = null;
+        state.approvalToken = null;
         resetOriginalConfirm();
         syncApprovalUI();
+        if (wasApproved && localSession?.token) {
+          fetch('/api/revoke-approval', {
+            method: 'POST',
+            headers: apiHeaders({ 'Content-Type': 'application/json' }),
+            body: '{}',
+          }).catch(() => {});
+        }
         if (wasApproved && reason) {
           setStatus(`Approval cleared (${reason}). Click Approve to lock before dispatching.`);
         }
@@ -2094,7 +2112,7 @@
         } else {
           const res = await fetch('/api/compose', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: apiHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ prompt }),
           }).then((r) => r.json());
           loadPayload(res, { preserveManual: state.manualPromptDirty });
@@ -3170,14 +3188,37 @@
           });
           setStatus('Original prompt dispatched once into the active session.', true);
         } else {
-          const res = await fetch('/api/dispatch', {
+          let approvalToken = null;
+          if (localSession?.token) {
+            const appResp = await fetch('/api/approve', {
+              method: 'POST',
+              headers: apiHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ compiledPrompt: originalPrompt }),
+            });
+            const appJson = await appResp.json();
+            if (!appResp.ok || !appJson.approvalToken) {
+              state.dispatched = false;
+              syncApprovalUI();
+              setStatus(appJson.error || 'Server rejected original prompt approval.');
+              return;
+            }
+            approvalToken = appJson.approvalToken;
+          }
+          const resp = await fetch('/api/dispatch', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ compiledPrompt: originalPrompt, mode: 'original' }),
-          }).then((r) => r.json());
+            headers: apiHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ compiledPrompt: originalPrompt, approvalToken, mode: 'original' }),
+          });
+          const res = await resp.json();
+          if (!resp.ok) {
+            state.dispatched = false;
+            syncApprovalUI();
+            setStatus(res.error || 'Server rejected dispatch.');
+            return;
+          }
           if (res.mode === 'clipboard-fallback' && navigator.clipboard?.writeText) {
             try { await navigator.clipboard.writeText(originalPrompt); } catch {}
-            setStatus(`Copied original prompt to clipboard — paste and submit in your terminal.`, true);
+            setStatus(`Clipboard fallback: copied original prompt — paste and submit in your terminal.`, true);
           } else {
             setStatus(res.note || `Original prompt dispatched (${res.mode || 'preview'}).`, true);
           }
@@ -3185,12 +3226,30 @@
       });
 
       // 1. APPROVE: Lock exact finalized prompt without executing
-      el.approveBtn.addEventListener('click', () => {
+      el.approveBtn.addEventListener('click', async () => {
         if (state.dispatched) return;
         const exactText = el.previewBox.value;
         if (!exactText || !exactText.trim()) {
           setStatus('Cannot approve an empty prompt.');
           return;
+        }
+        if (state.mode !== 'mcp-app' && localSession?.token) {
+          try {
+            const resp = await fetch('/api/approve', {
+              method: 'POST',
+              headers: apiHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ compiledPrompt: exactText }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.approvalToken) {
+              setStatus(data.error || 'Server failed to lock approval.');
+              return;
+            }
+            state.approvalToken = data.approvalToken;
+          } catch (err) {
+            setStatus(`Approval request failed: ${err.message}`);
+            return;
+          }
         }
         state.approved = true;
         state.approvedText = exactText;
@@ -3215,7 +3274,9 @@
       el.dispatchBtn.addEventListener('click', async () => {
         if (!state.approved || !state.approvedText || state.dispatched) return;
         const exactApprovedText = state.approvedText;
+        const tokenToUse = state.approvalToken;
         state.dispatched = true;
+        state.approvalToken = null;
         syncApprovalUI();
 
         if (state.mode === 'mcp-app') {
@@ -3225,14 +3286,25 @@
           });
           setStatus('Approved prompt dispatched once into the active session.', true);
         } else {
-          const res = await fetch('/api/dispatch', {
+          const resp = await fetch('/api/dispatch', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ compiledPrompt: exactApprovedText, manuallyEdited: state.manualPromptDirty }),
-          }).then((r) => r.json());
+            headers: apiHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              compiledPrompt: exactApprovedText,
+              approvalToken: tokenToUse,
+              manuallyEdited: state.manualPromptDirty,
+            }),
+          });
+          const res = await resp.json();
+          if (!resp.ok) {
+            state.dispatched = false;
+            invalidateApproval('server rejected dispatch');
+            setStatus(res.error || 'Dispatch rejected by server.');
+            return;
+          }
           if (res.mode === 'clipboard-fallback' && navigator.clipboard?.writeText) {
             try { await navigator.clipboard.writeText(exactApprovedText); } catch {}
-            setStatus(`Approved prompt copied to clipboard — paste and submit in your terminal.`, true);
+            setStatus(`Clipboard fallback: approved prompt copied — paste and submit in your terminal.`, true);
           } else {
             setStatus(res.note || `Approved prompt dispatched (${res.mode || 'preview'}).`, true);
           }
@@ -3260,15 +3332,15 @@
 
         if (op === 'list') {
           const ws = encodeURIComponent(state.projectContext?.canonicalPath || '');
-          return fetch(`/api/library?workspacePath=${ws}`).then((r) => r.json());
+          return fetch(`/api/library?workspacePath=${ws}`, { headers: apiHeaders() }).then((r) => r.json());
         }
         if (op === 'export') {
           const pk = payload.projectKey ? `?projectKey=${encodeURIComponent(payload.projectKey)}` : '';
-          return fetch(`/api/library/export${pk}`).then((r) => r.json());
+          return fetch(`/api/library/export${pk}`, { headers: apiHeaders() }).then((r) => r.json());
         }
         return fetch(`/api/library/${op}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: apiHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload),
         }).then((r) => r.json());
       }

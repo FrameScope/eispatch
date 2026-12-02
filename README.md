@@ -42,13 +42,15 @@
 
 ## Verified Host Compatibility
 
-| Host | Status | Integration Mechanism | Dispatch & Limitations |
-| :--- | :--- | :--- | :--- |
-| **Google Antigravity** | **Verified (v1.0.0+)** | Workspace/Global Plugin + SEP-1865 MCP App (`aux_pane` & inline) + `PreInvocation` hook | Native `app.sendMessage()` same-session dispatch |
-| **OpenAI Codex** | **Verified (v1.1.0)** | Plugin (`plugin.json`), `SKILL.md`, `UserPromptSubmit` hook, MCP stdio server + Local Composer | Opens Local Composer (`http://127.0.0.1:<port>`); explicit copy-and-submit fallback (`clipboard-fallback`) when no active session injection API is available |
-| **OpenCode** | **Verified (v1.1.0)** | `@opencode-ai/plugin` (`chat.message` + `experimental.chat.system.transform`), `SKILL.md`, Local Composer | Same-session `client.session.prompt()` / HTTP `/session/:id/message` dispatch when connected, with explicit `clipboard-fallback` otherwise |
-| **Claude Code** | **Verified (v1.1.0)** | Plugin (`.claude-plugin/plugin.json`), `SKILL.md`, `UserPromptSubmit` hook, MCP stdio server + Local Composer | Opens Local Composer (`http://127.0.0.1:<port>`); explicit `clipboard-fallback` (copy-and-submit) when no active session handle is exposed |
+| Host | Verified Version | Integration Mechanism | Pre-Approval Guard | Dispatch Mode & Limitations |
+| :--- | :--- | :--- | :--- | :--- |
+| **Google Antigravity** | **Verified (v1.1.0)** | Workspace/Global Plugin + SEP-1865 MCP App (`aux_pane` & inline) + `PreInvocation` hook | `PreInvocation` hook captures `/eispatch` before execution | Native `app.sendMessage()` same-session dispatch |
+| **OpenAI Codex** | **`codex-cli 0.169.0`** | Plugin (`plugin.json`), `SKILL.md`, `UserPromptSubmit` hook, MCP stdio server + Local Composer | Deterministic `UserPromptSubmit` JSON `{ "decision": "block" }` prevents unapproved task execution and launches Local Composer | **Clipboard fallback** (`clipboard-fallback`): copies approved prompt (`<!-- DISPATCH_COMPILED_PROMPT -->`) for explicit paste-and-submit in Codex |
+| **OpenCode** | **`opencode v2.3.0`** | `@opencode-ai/plugin` (`chat.message` + `experimental.chat.system.transform`), `SKILL.md`, Local Composer | `chat.message` strips unapproved task parts from `output.parts` and holds prompt in Local Composer | Same-session `client.session.prompt()` / HTTP `/session/:id/message` when connected; explicit **Clipboard fallback** (`clipboard-fallback`) otherwise |
+| **Claude Code** | **`2.1.332 (Claude Code)`** | Plugin (`.claude-plugin/plugin.json`), `SKILL.md`, `UserPromptSubmit` hook, MCP stdio server + Local Composer | Deterministic `UserPromptSubmit` JSON `{ "decision": "block" }` prevents unapproved task execution and launches Local Composer | **Clipboard fallback** (`clipboard-fallback`): copies approved prompt (`<!-- DISPATCH_COMPILED_PROMPT -->`) for explicit paste-and-submit in Claude Code |
 
+> **Local Composer Security Model:** All Local Composer servers (`core/local-composer.mjs`) bind strictly to `127.0.0.1`, require a per-session cryptographic `X-EISPATCH-Token` and strict same-origin `Origin`/`Referer`/`Host` validation on `/api/*`, and enforce server-side one-time approval (`POST /api/approve`) tied to `SHA-256` of the exact finalized prompt (rejecting unapproved dispatch, post-approval tampering, and token replay).
+>
 > **Shared Prompt Library:** All four hosts read and write the same local `~/.eispatch/library.json` store with advisory file locking (`library.json.lock`) and live capability revalidation when switching hosts.
 
 ---

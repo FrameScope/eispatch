@@ -598,25 +598,39 @@ async function verifyMultiHostAdapters() {
     assert.ok(ccRes.capabilities.some((c) => c.id === 'subagent:architect'), 'Claude Code agent discovered');
     assert.ok(!JSON.stringify(ccRes).includes('ghp_secret_token'), 'Claude Code token must not leak');
 
-    // 4. Test UserPromptSubmit hooks (Codex + Claude Code) & loop prevention
+    // 4. Test deterministic UserPromptSubmit blocking (Codex + Claude Code) & loop prevention
     for (const hookRel of ['adapters/codex/hooks/user-prompt-submit.mjs', 'adapters/claude-code/hooks/user-prompt-submit.mjs']) {
       const hookRun = spawnSync(process.execPath, [path.join(ROOT, hookRel)], {
-        input: JSON.stringify({ prompt: '/eispatch Build an API' }),
+        input: JSON.stringify({ prompt: '/eispatch Build an API', cwd: wsDir }),
+        env: { ...process.env, EISPATCH_NO_SPAWN: '1' },
         encoding: 'utf8',
       });
       assert.equal(hookRun.status, 0, `${hookRel} exited cleanly`);
       const out = JSON.parse(hookRun.stdout);
-      assert.ok(out.hookSpecificOutput?.additionalContext?.includes('dispatch_compose'));
+      assert.equal(out.decision, 'block', `${hookRel} deterministically blocks unapproved /eispatch`);
+      assert.ok(out.reason?.includes('blocked before execution'), `${hookRel} explains block reason`);
 
       const loopRun = spawnSync(process.execPath, [path.join(ROOT, hookRel)], {
         input: JSON.stringify({ prompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nBuild an API' }),
+        env: { ...process.env, EISPATCH_NO_SPAWN: '1' },
         encoding: 'utf8',
       });
       assert.equal(loopRun.status, 0);
-      assert.ok(!loopRun.stdout.includes('dispatch_compose'), `${hookRel} skips compiled prompt`);
+      const loopOut = JSON.parse(loopRun.stdout);
+      assert.notEqual(loopOut.decision, 'block', `${hookRel} passes through compiled prompt`);
     }
 
-    // 5. Test OpenCode plugin chat.message hook + local composer HTTP flow
+    // Helper to extract injected session token from served composer HTML
+    async function fetchSessionToken(baseUrl) {
+      const resp = await fetch(baseUrl);
+      assert.equal(resp.status, 200);
+      const html = await resp.text();
+      const m = html.match(/window\.__EISPATCH_LOCAL_SESSION__\s*=\s*(\{[^;]+\});/);
+      assert.ok(m, 'HTML contains injected __EISPATCH_LOCAL_SESSION__');
+      return JSON.parse(m[1]).token;
+    }
+
+    // 5. Test OpenCode plugin chat.message deterministic stripping + hardened local composer security
     let dispatchedText = null;
     const ocHooks = await EispatchPlugin({
       directory: wsDir,
@@ -630,28 +644,88 @@ async function verifyMultiHostAdapters() {
     });
     const ocOutput = { parts: [{ type: 'text', text: '/eispatch Create a dashboard' }] };
     await ocHooks['chat.message']({ sessionID: 'ses_123' }, ocOutput);
+    assert.equal(ocOutput.parts.length, 1, 'OpenCode plugin replaces original prompt parts');
     const noticeText = ocOutput.parts[0].text;
+    assert.ok(!noticeText.includes('Create a dashboard'), 'Original unapproved task stripped from OpenCode parts');
     const urlMatch = noticeText.match(/http:\/\/127\.0\.0\.1:\d+/);
     assert.ok(urlMatch, 'OpenCode plugin opened local composer server');
     const composerUrl = urlMatch[0];
+    const ocToken = await fetchSessionToken(composerUrl);
 
-    const htmlRes = await fetch(composerUrl);
-    assert.equal(htmlRes.status, 200);
-    const dispatchRes = await fetch(`${composerUrl}/api/dispatch`, {
+    // Security checks on local composer HTTP server:
+    // (a) Missing session token -> 401
+    const noTokRes = await fetch(`${composerUrl}/api/dispatch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nApproved prompt' }),
+      body: JSON.stringify({ compiledPrompt: 'unauth' }),
     });
+    assert.equal(noTokRes.status, 401, 'Missing session token rejected with 401');
+
+    // (b) Cross-origin Origin header -> 403
+    const evilOriginRes = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-EISPATCH-Token': ocToken,
+        Origin: 'https://evil.example.com',
+      },
+      body: JSON.stringify({ compiledPrompt: 'evil' }),
+    });
+    assert.equal(evilOriginRes.status, 403, 'Cross-origin request rejected with 403');
+
+    // (c) Valid session token WITHOUT server-side approvalToken -> 403
+    const unapprovedRes = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nBypass attempt' }),
+    });
+    assert.equal(unapprovedRes.status, 403, 'Unapproved dispatch rejected with 403');
+
+    // (d) Approve exact prompt -> get one-time approvalToken
+    const approvedPrompt = '<!-- DISPATCH_COMPILED_PROMPT -->\nApproved prompt';
+    const appRes = await fetch(`${composerUrl}/api/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: approvedPrompt }),
+    });
+    assert.equal(appRes.status, 200);
+    const { approvalToken } = await appRes.json();
+    assert.ok(approvalToken, 'Server issued one-time approvalToken');
+
+    // (e) Tampered prompt with valid approvalToken -> 409
+    const tamperedRes = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: `${approvedPrompt} TAMPERED`, approvalToken }),
+    });
+    assert.equal(tamperedRes.status, 409, 'Tampered prompt rejected with 409');
+
+    // (f) Exact approved prompt + valid approvalToken -> 200
+    const dispatchRes = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: approvedPrompt, approvalToken }),
+    });
+    assert.equal(dispatchRes.status, 200);
     const dispatchJson = await dispatchRes.json();
     assert.equal(dispatchJson.mode, 'opencode-session-prompt');
     assert.ok(dispatchedText.startsWith('ses_123:<!-- DISPATCH_COMPILED_PROMPT -->'));
+
+    // (g) Replay same approvalToken -> 409
+    const replayRes = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': ocToken },
+      body: JSON.stringify({ compiledPrompt: approvedPrompt, approvalToken }),
+    });
+    assert.equal(replayRes.status, 409, 'Replayed approvalToken rejected with 409');
 
     // Loop prevention in OpenCode plugin
     const loopOutput = { parts: [{ type: 'text', text: '<!-- DISPATCH_COMPILED_PROMPT -->\nDone' }] };
     await ocHooks['chat.message']({ sessionID: 'ses_123' }, loopOutput);
     assert.equal(loopOutput.parts.length, 1, 'OpenCode plugin skips compiled prompt');
+    assert.ok(loopOutput.parts[0].text.includes('Done'), 'Compiled prompt preserved verbatim');
 
-    // 6. Test Codex & Claude Code MCP stdio servers (initialize + dispatch_compose -> local composer URL)
+    // 6. Test Codex & Claude Code MCP stdio servers (initialize + dispatch_compose -> hardened local composer URL)
     for (const mcpRel of ['adapters/codex/mcp-server.mjs', 'adapters/claude-code/mcp-server.mjs']) {
       const proc = spawn(process.execPath, [path.join(ROOT, mcpRel)], {
         cwd: ROOT,
@@ -696,15 +770,34 @@ async function verifyMultiHostAdapters() {
       const sc = callResp.result?.structuredContent;
       assert.ok(sc?.composerUrl?.startsWith('http://127.0.0.1:'), `${mcpRel} returns composerUrl`);
 
-      // Verify clipboard-fallback dispatch over local HTTP server
+      // Verify authenticated Approve -> clipboard-fallback dispatch over local HTTP server
+      const tok = await fetchSessionToken(sc.composerUrl);
+      const fbPrompt = '<!-- DISPATCH_COMPILED_PROMPT -->\nManual copy';
+      const fbApp = await fetch(`${sc.composerUrl}/api/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': tok },
+        body: JSON.stringify({ compiledPrompt: fbPrompt }),
+      }).then((r) => r.json());
       const fbResp = await fetch(`${sc.composerUrl}/api/dispatch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nManual copy' }),
+        headers: { 'Content-Type': 'application/json', 'X-EISPATCH-Token': tok },
+        body: JSON.stringify({ compiledPrompt: fbPrompt, approvalToken: fbApp.approvalToken }),
       });
+      assert.equal(fbResp.status, 200);
       const fbJson = await fbResp.json();
       assert.equal(fbJson.mode, 'clipboard-fallback');
       proc.kill();
+    }
+
+    // 6B. Verify release version synchronization across package.json & plugin manifests
+    for (const relManifest of [
+      'package.json',
+      '.agents/plugins/eispatch/plugin.json',
+      'adapters/codex/plugin/plugin.json',
+      'adapters/claude-code/plugin/.claude-plugin/plugin.json',
+    ]) {
+      const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, relManifest), 'utf8'));
+      assert.equal(manifest.version, '1.1.0', `${relManifest} version synchronized to 1.1.0`);
     }
 
     // 7. Concurrent-write library lock across hosts

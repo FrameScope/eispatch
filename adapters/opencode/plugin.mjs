@@ -88,13 +88,14 @@ export const EispatchPlugin = async ({ client, directory, serverUrl }) => {
         },
       });
 
-      // Inform the agent/user of the active composer URL without prematurely executing
+      // Deterministically strip the original unapproved task from output.parts so the model
+      // cannot see or execute it prematurely; only the composer URL notice remains.
       if (output && Array.isArray(output.parts)) {
-        output.parts.unshift({
+        output.parts.splice(0, output.parts.length, {
           type: 'text',
           text:
-            `[EISPATCH] Composer opened at ${activeServer.url} for "${capturedPrompt}". ` +
-            `Do NOT execute the task until the user approves and dispatches from the EISPATCH composer.`,
+            `[EISPATCH] Original prompt held before execution. Open EISPATCH Composer at ${activeServer.url} ` +
+            `to review, Approve, and Dispatch. Reply only with the composer URL above and wait for the approved prompt.`,
         });
       }
     },

@@ -2,12 +2,17 @@
  * Shared Local Composer HTTP Bridge for Terminal Coding Hosts
  * (Codex CLI, OpenCode CLI, Claude Code CLI).
  *
- * Serves ui/composer.html with full capability discovery, prompt breakdown,
- * shared ~/.eispatch/library.json persistence, and explicit Approve -> Dispatch
- * (either dispatching via the host's supported session API or falling back to
- * explicit copy-and-submit when no active session handle exists).
+ * Security model:
+ *   - Bound strictly to 127.0.0.1 with an ephemeral per-session cryptographic token
+ *     injected into the served HTML (`window.__EISPATCH_LOCAL_SESSION__`).
+ *   - Rejects cross-origin requests (strict Origin, Referer, and Host checks; no CORS *).
+ *   - Requires `X-EISPATCH-Token` (constant-time compared) on all `/api/*` endpoints.
+ *   - Enforces server-side, session-bound, one-time approval (`POST /api/approve`) tied
+ *     to SHA-256 of the exact finalized prompt before `POST /api/dispatch` will execute.
+ *   - Rejects unapproved dispatch, post-approval prompt tampering, and token replay.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -34,10 +39,27 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const HTML_PATH = path.resolve(__dirname, '../ui/composer.html');
 
+function sha256(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
+}
+
+function safeTokenEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (chunk) => { data += chunk; });
+    req.on('data', (chunk) => {
+      data += chunk;
+      if (data.length > 5 * 1024 * 1024) {
+        reject(new Error('Request body too large'));
+      }
+    });
     req.on('end', () => {
       try {
         resolve(data ? JSON.parse(data) : {});
@@ -49,8 +71,29 @@ function readJsonBody(req) {
 }
 
 function sendJson(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+  });
   res.end(JSON.stringify(obj, null, 2));
+}
+
+function isAllowedOrigin(originOrReferer, boundPort) {
+  if (!originOrReferer) return true;
+  try {
+    const parsed = new URL(originOrReferer);
+    const allowedHosts = new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`]);
+    return parsed.protocol === 'http:' && allowedHosts.has(parsed.host);
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedHostHeader(hostHeader, boundPort) {
+  if (!hostHeader) return false;
+  return hostHeader === `127.0.0.1:${boundPort}` || hostHeader === `localhost:${boundPort}`;
 }
 
 /**
@@ -63,6 +106,7 @@ function sendJson(res, status, obj) {
  * @param {string} [opts.libraryPath]
  * @param {Function} [opts.onDispatch] - async (compiledPrompt, meta) => { mode, detail }
  * @param {number} [opts.port]
+ * @param {number} [opts.idleTimeoutMs] - optional idle shutdown timeout (ms)
  */
 export async function startLocalComposerServer(opts) {
   const {
@@ -73,23 +117,73 @@ export async function startLocalComposerServer(opts) {
     libraryPath,
     onDispatch,
     port = 0,
+    idleTimeoutMs = 0,
   } = opts;
 
   const hostLabel = adapter.hostDisplayName || adapter.hostName || 'Host';
+  const sessionToken = crypto.randomBytes(24).toString('hex');
+  let boundPort = port;
+  let activeApproval = null;
+  const consumedTokens = new Set();
+  let idleTimer = null;
+
+  const touchIdleTimer = () => {
+    if (!idleTimeoutMs || idleTimeoutMs <= 0) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      server.close();
+    }, idleTimeoutMs);
+    idleTimer.unref?.();
+  };
 
   const server = http.createServer(async (req, res) => {
+    touchIdleTimer();
     try {
-      const reqUrl = new URL(req.url, 'http://127.0.0.1');
+      const reqUrl = new URL(req.url, `http://127.0.0.1:${boundPort || 80}`);
       const pathname = reqUrl.pathname;
 
+      if (!isAllowedHostHeader(req.headers.host, boundPort)) {
+        return sendJson(res, 403, { error: 'Invalid Host header.' });
+      }
+
       if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
-        const html = fs.readFileSync(HTML_PATH, 'utf8');
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        let html = fs.readFileSync(HTML_PATH, 'utf8');
+        const bootstrapScript = `<script>window.__EISPATCH_LOCAL_SESSION__ = ${JSON.stringify({
+          token: sessionToken,
+          host: adapter.hostName || 'generic',
+          hostLabel,
+        })};</script>`;
+        if (html.includes('</head>')) {
+          html = html.replace('</head>', `${bootstrapScript}\n</head>`);
+        } else {
+          html = `${bootstrapScript}\n${html}`;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+        });
         res.end(html);
         return;
       }
 
+      // All /api/* endpoints require same-origin validation and session token authentication
+      if (pathname.startsWith('/api/')) {
+        if (req.headers.origin && !isAllowedOrigin(req.headers.origin, boundPort)) {
+          return sendJson(res, 403, { error: 'Cross-origin request rejected.' });
+        }
+        if (req.headers.referer && !isAllowedOrigin(req.headers.referer, boundPort)) {
+          return sendJson(res, 403, { error: 'Cross-origin referer rejected.' });
+        }
+        const providedToken = String(req.headers['x-eispatch-token'] || '');
+        if (!safeTokenEqual(providedToken, sessionToken)) {
+          return sendJson(res, 401, { error: 'Missing or invalid EISPATCH session token.' });
+        }
+      }
+
       if (req.method === 'POST' && pathname === '/api/compose') {
+        activeApproval = null;
         const body = await readJsonBody(req);
         const prompt = String(body.prompt || initialPrompt).trim();
         const ws = String(body.workspacePath || workspacePath || '').trim() || process.cwd();
@@ -127,6 +221,7 @@ export async function startLocalComposerServer(opts) {
       }
 
       if (req.method === 'POST' && pathname === '/api/breakdown') {
+        activeApproval = null;
         const body = await readJsonBody(req);
         const prompt = String(body.prompt || '').trim();
         const ws = String(body.workspacePath || workspacePath || '').trim() || process.cwd();
@@ -141,6 +236,7 @@ export async function startLocalComposerServer(opts) {
       }
 
       if (req.method === 'POST' && pathname === '/api/compile') {
+        activeApproval = null;
         const body = await readJsonBody(req);
         const compiled = compileDispatchPlan({
           prompt: body.prompt || '',
@@ -153,22 +249,80 @@ export async function startLocalComposerServer(opts) {
         return sendJson(res, 200, compiled);
       }
 
+      if (req.method === 'POST' && pathname === '/api/approve') {
+        const body = await readJsonBody(req);
+        const compiledPrompt = String(body.compiledPrompt || '');
+        if (!compiledPrompt.trim()) {
+          return sendJson(res, 400, { error: 'Cannot approve an empty prompt.' });
+        }
+        const promptHash = sha256(compiledPrompt);
+        const approvalToken = crypto.randomBytes(24).toString('hex');
+        activeApproval = {
+          approvalToken,
+          promptHash,
+          createdAt: Date.now(),
+          used: false,
+        };
+        return sendJson(res, 200, {
+          ok: true,
+          approvalToken,
+          promptHash,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/revoke-approval') {
+        activeApproval = null;
+        return sendJson(res, 200, { ok: true });
+      }
+
       if (req.method === 'POST' && pathname === '/api/dispatch') {
         const body = await readJsonBody(req);
         const compiledPrompt = String(body.compiledPrompt || '');
+        const approvalToken = String(body.approvalToken || '');
+
+        if (!approvalToken) {
+          return sendJson(res, 403, {
+            error: 'Approval required: dispatch rejected because no server-issued approvalToken was provided.',
+          });
+        }
+        if (consumedTokens.has(approvalToken)) {
+          return sendJson(res, 409, {
+            error: 'Replay rejected: this approvalToken has already been consumed.',
+          });
+        }
+        if (!activeApproval || activeApproval.used || !safeTokenEqual(approvalToken, activeApproval.approvalToken)) {
+          return sendJson(res, 403, {
+            error: 'Invalid or revoked approvalToken. Re-approve the finalized prompt before dispatching.',
+          });
+        }
+
+        const incomingHash = sha256(compiledPrompt);
+        if (incomingHash !== activeApproval.promptHash) {
+          return sendJson(res, 409, {
+            error: 'Prompt integrity mismatch: finalized prompt differs from the approved prompt.',
+          });
+        }
+
+        // Consume one-time approval token atomically BEFORE executing dispatch
+        activeApproval.used = true;
+        consumedTokens.add(approvalToken);
+        activeApproval = null;
+
         if (typeof onDispatch === 'function') {
           const result = await onDispatch(compiledPrompt, body);
           return sendJson(res, 200, {
             dispatchId: `disp_${Date.now()}`,
             host: adapter.hostName,
+            promptHash: incomingHash,
             ...result,
           });
         }
         return sendJson(res, 200, {
           dispatchId: `copy_${Date.now()}`,
           host: adapter.hostName,
+          promptHash: incomingHash,
           mode: 'clipboard-fallback',
-          note: `No active ${hostLabel} session handle attached. Copy and submit this approved prompt in your ${hostLabel} terminal.`,
+          note: `Clipboard fallback (${hostLabel}): No active session injection API is attached. Paste and submit this approved prompt in your ${hostLabel} terminal.`,
         });
       }
 
@@ -222,10 +376,17 @@ export async function startLocalComposerServer(opts) {
 
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
   const addr = server.address();
+  boundPort = addr.port;
+  touchIdleTimer();
+
   return {
     server,
-    port: addr.port,
-    url: `http://127.0.0.1:${addr.port}`,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    port: boundPort,
+    url: `http://127.0.0.1:${boundPort}`,
+    sessionToken,
+    close: () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      return new Promise((resolve) => server.close(resolve));
+    },
   };
 }
