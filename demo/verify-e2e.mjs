@@ -40,6 +40,7 @@ import { createCodexDiscoveryAdapter } from '../adapters/codex/discovery-adapter
 import { createOpenCodeDiscoveryAdapter } from '../adapters/opencode/discovery-adapter.mjs';
 import { createClaudeCodeDiscoveryAdapter } from '../adapters/claude-code/discovery-adapter.mjs';
 import { EispatchPlugin } from '../adapters/opencode/plugin.mjs';
+import { startLocalComposerServer } from '../core/local-composer.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -747,6 +748,26 @@ async function verifyMultiHostAdapters() {
     await ocHooks['chat.message']({ sessionID: 'ses_123' }, loopOutput);
     assert.equal(loopOutput.parts.length, 1, 'OpenCode plugin skips compiled prompt');
     assert.ok(loopOutput.parts[0].text.includes('Done'), 'Compiled prompt preserved verbatim');
+
+    // 5B. Bootstrap script injection & $-replacement safety check
+    const hostilePrompt = `Fix </script><img src=x onerror=alert(1)> & "quotes" 'single' नमस्ते $& $' $\` $$ $1`;
+    const xssSrv = await startLocalComposerServer({
+      adapter: createCodexDiscoveryAdapter({ homeDir, codexHome, workspacePath: wsDir }),
+      initialPrompt: hostilePrompt,
+      workspacePath: wsDir,
+    });
+    try {
+      const xssHtml = await (await fetch(xssSrv.url)).text();
+      assert.ok(!xssHtml.includes('</script><img'), 'Raw </script> breakout must be escaped in HTML');
+      assert.equal(xssHtml.match(/<\/head>/g)?.length, 1, 'Replacement callback must not duplicate </head> on $&');
+      const m = xssHtml.match(/window\.__EISPATCH_LOCAL_SESSION__\s*=\s*(\{[^\n]+\});/);
+      assert.ok(m, 'Escaped bootstrap session JSON present');
+      assert.ok(!m[1].includes('<') && !m[1].includes('>'), 'No raw angle brackets inside bootstrap JSON');
+      const parsed = JSON.parse(m[1]);
+      assert.equal(parsed.initialPrompt, hostilePrompt, 'Hostile prompt (tags, Unicode, quotes, $-sequences) preserved verbatim');
+    } finally {
+      await xssSrv.close();
+    }
 
     // 6. Test Codex & Claude Code MCP stdio servers (initialize + dispatch_compose -> hardened local composer URL)
     for (const mcpRel of ['adapters/codex/mcp-server.mjs', 'adapters/claude-code/mcp-server.mjs']) {

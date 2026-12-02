@@ -43,6 +43,15 @@ function sha256(text) {
   return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
 }
 
+function safeJsonForHtmlScript(value) {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 function safeTokenEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   const bufA = Buffer.from(a, 'utf8');
@@ -148,14 +157,14 @@ export async function startLocalComposerServer(opts) {
 
       if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
         let html = fs.readFileSync(HTML_PATH, 'utf8');
-        const bootstrapScript = `<script>window.__EISPATCH_LOCAL_SESSION__ = ${JSON.stringify({
+        const bootstrapScript = `<script>window.__EISPATCH_LOCAL_SESSION__ = ${safeJsonForHtmlScript({
           token: sessionToken,
           host: adapter.hostName || 'generic',
           hostLabel,
           initialPrompt,
         })};</script>`;
         if (html.includes('</head>')) {
-          html = html.replace('</head>', `${bootstrapScript}\n</head>`);
+          html = html.replace('</head>', () => `${bootstrapScript}\n</head>`);
         } else {
           html = `${bootstrapScript}\n${html}`;
         }
