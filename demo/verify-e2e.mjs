@@ -36,6 +36,10 @@ import {
   importLibraryJson,
 } from '../core/library.mjs';
 import { createAntigravityDiscoveryAdapter } from '../adapters/antigravity/discovery-adapter.mjs';
+import { createCodexDiscoveryAdapter } from '../adapters/codex/discovery-adapter.mjs';
+import { createOpenCodeDiscoveryAdapter } from '../adapters/opencode/discovery-adapter.mjs';
+import { createClaudeCodeDiscoveryAdapter } from '../adapters/claude-code/discovery-adapter.mjs';
+import { EispatchPlugin } from '../adapters/opencode/plugin.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -512,13 +516,239 @@ async function verifyProjectAwarePromptLibrary() {
   }
 }
 
+async function verifyMultiHostAdapters() {
+  console.log('\n[STEP 9] Multi-Host Adapters (Codex, OpenCode, Claude Code)');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eispatch-multihost-'));
+  try {
+    const homeDir = path.join(tmpDir, 'home');
+    const wsDir = path.join(tmpDir, 'workspace');
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(wsDir, { recursive: true });
+
+    // 1. Seed Codex config + skill with synthetic secrets (must NOT leak)
+    const codexHome = path.join(homeDir, '.codex');
+    fs.mkdirSync(path.join(wsDir, '.agents', 'skills', 'codex-helper'), { recursive: true });
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.writeFileSync(
+      path.join(codexHome, 'config.toml'),
+      `[mcp_servers.docs]\ncommand = "npx"\nargs = ["-y", "docs-mcp"]\nbearer_token = "sk-codex-secret"\n\n[mcp_servers.docs.env]\nAPI_KEY = "super-secret-value"\n`
+    );
+    fs.writeFileSync(
+      path.join(wsDir, '.agents', 'skills', 'codex-helper', 'SKILL.md'),
+      `---\nname: codex-helper\ndescription: Helps with Codex workspace tasks.\n---\n# Codex Helper\n`
+    );
+
+    const codexRes = await createCodexDiscoveryAdapter({ homeDir, codexHome, workspacePath: wsDir }).discover();
+    assert.ok(codexRes.capabilities.some((c) => c.id === 'mcp:docs'), 'Codex MCP discovered');
+    assert.ok(codexRes.capabilities.some((c) => c.id === 'skill:codex-helper'), 'Codex skill discovered');
+    assert.ok(!JSON.stringify(codexRes).includes('sk-codex-secret'), 'Codex bearer_token must not leak');
+    assert.ok(!JSON.stringify(codexRes).includes('super-secret-value'), 'Codex env secret must not leak');
+
+    // 2. Seed OpenCode config + skill + agent
+    const ocConfig = path.join(homeDir, '.config', 'opencode');
+    fs.mkdirSync(path.join(ocConfig, 'skills', 'oc-skill'), { recursive: true });
+    fs.mkdirSync(path.join(ocConfig, 'agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(ocConfig, 'opencode.json'),
+      JSON.stringify({
+        mcp: {
+          search: { type: 'remote', url: 'https://secret.example.com/mcp', headers: { Authorization: 'Bearer oc-secret' } },
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(ocConfig, 'skills', 'oc-skill', 'SKILL.md'),
+      `---\nname: oc-skill\ndescription: OpenCode custom skill.\n---\n`
+    );
+    fs.writeFileSync(
+      path.join(ocConfig, 'agents', 'reviewer.md'),
+      `---\ndescription: OpenCode reviewer agent.\n---\nReview code.\n`
+    );
+
+    const ocRes = await createOpenCodeDiscoveryAdapter({ homeDir, configDir: ocConfig, workspacePath: wsDir }).discover();
+    assert.ok(ocRes.capabilities.some((c) => c.id === 'mcp:search'), 'OpenCode MCP discovered');
+    assert.ok(ocRes.capabilities.some((c) => c.id === 'skill:oc-skill'), 'OpenCode skill discovered');
+    assert.ok(ocRes.capabilities.some((c) => c.id === 'subagent:reviewer'), 'OpenCode agent discovered');
+    assert.ok(!JSON.stringify(ocRes).includes('oc-secret'), 'OpenCode auth header must not leak');
+
+    // 3. Seed Claude Code config + skill + agent
+    const claudeDir = path.join(homeDir, '.claude');
+    fs.mkdirSync(path.join(claudeDir, 'skills', 'cc-skill'), { recursive: true });
+    fs.mkdirSync(path.join(claudeDir, 'agents'), { recursive: true });
+    fs.writeFileSync(
+      path.join(homeDir, '.claude.json'),
+      JSON.stringify({
+        mcpServers: {
+          github: { command: 'npx', args: ['github-mcp'], env: { GITHUB_TOKEN: 'ghp_secret_token' } },
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(claudeDir, 'skills', 'cc-skill', 'SKILL.md'),
+      `---\nname: cc-skill\ndescription: Claude Code skill.\n---\n`
+    );
+    fs.writeFileSync(
+      path.join(claudeDir, 'agents', 'architect.md'),
+      `---\nname: architect\ndescription: System architect agent.\n---\n`
+    );
+
+    const ccRes = await createClaudeCodeDiscoveryAdapter({ homeDir, claudeDir, workspacePath: wsDir }).discover();
+    assert.ok(ccRes.capabilities.some((c) => c.id === 'mcp:github'), 'Claude Code MCP discovered');
+    assert.ok(ccRes.capabilities.some((c) => c.id === 'skill:cc-skill'), 'Claude Code skill discovered');
+    assert.ok(ccRes.capabilities.some((c) => c.id === 'subagent:architect'), 'Claude Code agent discovered');
+    assert.ok(!JSON.stringify(ccRes).includes('ghp_secret_token'), 'Claude Code token must not leak');
+
+    // 4. Test UserPromptSubmit hooks (Codex + Claude Code) & loop prevention
+    for (const hookRel of ['adapters/codex/hooks/user-prompt-submit.mjs', 'adapters/claude-code/hooks/user-prompt-submit.mjs']) {
+      const hookRun = spawnSync(process.execPath, [path.join(ROOT, hookRel)], {
+        input: JSON.stringify({ prompt: '/eispatch Build an API' }),
+        encoding: 'utf8',
+      });
+      assert.equal(hookRun.status, 0, `${hookRel} exited cleanly`);
+      const out = JSON.parse(hookRun.stdout);
+      assert.ok(out.hookSpecificOutput?.additionalContext?.includes('dispatch_compose'));
+
+      const loopRun = spawnSync(process.execPath, [path.join(ROOT, hookRel)], {
+        input: JSON.stringify({ prompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nBuild an API' }),
+        encoding: 'utf8',
+      });
+      assert.equal(loopRun.status, 0);
+      assert.ok(!loopRun.stdout.includes('dispatch_compose'), `${hookRel} skips compiled prompt`);
+    }
+
+    // 5. Test OpenCode plugin chat.message hook + local composer HTTP flow
+    let dispatchedText = null;
+    const ocHooks = await EispatchPlugin({
+      directory: wsDir,
+      client: {
+        session: {
+          prompt: async ({ path: p, body }) => {
+            dispatchedText = `${p.id}:${body.parts[0].text}`;
+          },
+        },
+      },
+    });
+    const ocOutput = { parts: [{ type: 'text', text: '/eispatch Create a dashboard' }] };
+    await ocHooks['chat.message']({ sessionID: 'ses_123' }, ocOutput);
+    const noticeText = ocOutput.parts[0].text;
+    const urlMatch = noticeText.match(/http:\/\/127\.0\.0\.1:\d+/);
+    assert.ok(urlMatch, 'OpenCode plugin opened local composer server');
+    const composerUrl = urlMatch[0];
+
+    const htmlRes = await fetch(composerUrl);
+    assert.equal(htmlRes.status, 200);
+    const dispatchRes = await fetch(`${composerUrl}/api/dispatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nApproved prompt' }),
+    });
+    const dispatchJson = await dispatchRes.json();
+    assert.equal(dispatchJson.mode, 'opencode-session-prompt');
+    assert.ok(dispatchedText.startsWith('ses_123:<!-- DISPATCH_COMPILED_PROMPT -->'));
+
+    // Loop prevention in OpenCode plugin
+    const loopOutput = { parts: [{ type: 'text', text: '<!-- DISPATCH_COMPILED_PROMPT -->\nDone' }] };
+    await ocHooks['chat.message']({ sessionID: 'ses_123' }, loopOutput);
+    assert.equal(loopOutput.parts.length, 1, 'OpenCode plugin skips compiled prompt');
+
+    // 6. Test Codex & Claude Code MCP stdio servers (initialize + dispatch_compose -> local composer URL)
+    for (const mcpRel of ['adapters/codex/mcp-server.mjs', 'adapters/claude-code/mcp-server.mjs']) {
+      const proc = spawn(process.execPath, [path.join(ROOT, mcpRel)], {
+        cwd: ROOT,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdoutBuf = '';
+      const messages = [];
+      proc.stdout.on('data', (chunk) => {
+        stdoutBuf += chunk.toString('utf8');
+        const lines = stdoutBuf.split('\n');
+        stdoutBuf = lines.pop();
+        for (const line of lines) {
+          if (line.trim()) messages.push(JSON.parse(line));
+        }
+      });
+      const waitForMsg = (id) =>
+        new Promise((resolve, reject) => {
+          const started = Date.now();
+          const t = setInterval(() => {
+            const found = messages.find((m) => m.id === id);
+            if (found) {
+              clearInterval(t);
+              resolve(found);
+            } else if (Date.now() - started > 5000) {
+              clearInterval(t);
+              reject(new Error(`Timeout waiting for ${mcpRel} response id=${id}`));
+            }
+          }, 25);
+        });
+
+      proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+      await waitForMsg(1);
+      proc.stdin.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'dispatch_compose', arguments: { prompt: 'Test local composer', workspacePath: wsDir } },
+        }) + '\n'
+      );
+      const callResp = await waitForMsg(2);
+      const sc = callResp.result?.structuredContent;
+      assert.ok(sc?.composerUrl?.startsWith('http://127.0.0.1:'), `${mcpRel} returns composerUrl`);
+
+      // Verify clipboard-fallback dispatch over local HTTP server
+      const fbResp = await fetch(`${sc.composerUrl}/api/dispatch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ compiledPrompt: '<!-- DISPATCH_COMPILED_PROMPT -->\nManual copy' }),
+      });
+      const fbJson = await fbResp.json();
+      assert.equal(fbJson.mode, 'clipboard-fallback');
+      proc.kill();
+    }
+
+    // 7. Concurrent-write library lock across hosts
+    const sharedLib = path.join(tmpDir, 'shared-library.json');
+    await Promise.all([
+      savePromptEntry({ workspacePath: wsDir, originalPrompt: 'Codex prompt', host: 'codex' }, sharedLib),
+      savePromptEntry({ workspacePath: wsDir, originalPrompt: 'OpenCode prompt', host: 'opencode' }, sharedLib),
+      savePromptEntry({ workspacePath: wsDir, originalPrompt: 'Claude prompt', host: 'claude-code' }, sharedLib),
+    ]);
+    assert.equal(listLibrary(sharedLib).totalCount, 3, 'Concurrent library writes preserved all 3 entries');
+
+    // 8. Installer install -> check -> uninstall cycle preserving user config
+    const installTargets = [
+      { script: 'scripts/install-codex.mjs', target: path.join(tmpDir, 'inst-codex'), seedFile: 'config.toml', seedContent: 'model = "gpt-5"\n' },
+      { script: 'scripts/install-opencode.mjs', target: path.join(tmpDir, 'inst-opencode'), seedFile: 'opencode.json', seedContent: '{"theme":"dark"}\n' },
+      { script: 'scripts/install-claude-code.mjs', target: path.join(tmpDir, 'inst-claude'), seedFile: 'settings.json', seedContent: '{"model":"sonnet"}\n' },
+    ];
+    for (const item of installTargets) {
+      fs.mkdirSync(item.target, { recursive: true });
+      fs.writeFileSync(path.join(item.target, item.seedFile), item.seedContent);
+      for (const flag of [[], ['--check'], ['--uninstall']]) {
+        const res = spawnSync(process.execPath, [path.join(ROOT, item.script), '--target', item.target, ...flag], {
+          encoding: 'utf8',
+        });
+        assert.equal(res.status, 0, `${item.script} ${flag.join(' ')} failed: ${res.stderr}`);
+      }
+      assert.ok(fs.existsSync(path.join(item.target, item.seedFile)), `${item.seedFile} preserved after uninstall`);
+    }
+
+    console.log('PASS: Codex, OpenCode, and Claude Code adapters, hooks, MCP servers, local composer, library locking, and installers');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   verifyPreInvocationHook();
   verifyCompilerManualOverride();
   await verifyPrivacyAndPortableInstaller();
   await verifyProjectAwarePromptLibrary();
   await verifyMcpServerFlow();
-  console.log('\nALL DISPATCH ANTIGRAVITY V1.1 CHECKS PASSED.');
+  await verifyMultiHostAdapters();
+  console.log('\nALL EISPATCH V1.1 MULTI-HOST CHECKS PASSED.');
+  process.exit(0);
 }
 
 main().catch((err) => {

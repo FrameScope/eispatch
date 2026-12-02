@@ -210,13 +210,62 @@ export function readLibraryStore(libraryPath = getDefaultLibraryPath()) {
   }
 }
 
+const LOCK_TIMEOUT_MS = 3000;
+const STALE_LOCK_MS = 10000;
+
+/**
+ * Acquire an exclusive advisory lockfile around ~/.eispatch/library.json
+ * to protect concurrent writes across Antigravity, Codex, OpenCode, and Claude Code.
+ */
+function withLibraryLock(libraryPath, fn) {
+  const dir = path.dirname(libraryPath);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockPath = `${libraryPath}.lock`;
+  const start = Date.now();
+
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      fs.writeSync(fd, `${process.pid}\n${new Date().toISOString()}\n`);
+      fs.closeSync(fd);
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() - start > LOCK_TIMEOUT_MS) {
+        throw new Error(`Timed out waiting for library lock: ${lockPath}`);
+      }
+      // Synchronous brief spin-sleep (15ms) using Atomics.wait
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // Ignore if already removed
+    }
+  }
+}
+
 /**
  * Atomically write the library store to disk using temp-file + rename.
  */
 export function writeLibraryStore(store, libraryPath = getDefaultLibraryPath()) {
   const dir = path.dirname(libraryPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmpPath = path.join(dir, `.library.${process.pid}.${Date.now()}.tmp`);
+  const tmpPath = path.join(dir, `.library.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 6)}.tmp`);
   const payload = JSON.stringify(
     {
       version: LIBRARY_VERSION,
@@ -292,140 +341,148 @@ export function listLibrary(libraryPath = getDefaultLibraryPath()) {
  * Save a new or existing prompt composition into ~/.eispatch/library.json.
  */
 export function savePromptEntry(input, libraryPath = getDefaultLibraryPath()) {
-  const store = readLibraryStore(libraryPath);
-  const now = new Date().toISOString();
-  const originalPrompt = String(input.originalPrompt || '').trim();
-  if (!originalPrompt) {
-    throw new Error('Cannot save an empty original prompt.');
-  }
+  return withLibraryLock(libraryPath, () => {
+    const store = readLibraryStore(libraryPath);
+    const now = new Date().toISOString();
+    const originalPrompt = String(input.originalPrompt || '').trim();
+    if (!originalPrompt) {
+      throw new Error('Cannot save an empty original prompt.');
+    }
 
-  const projectCtx = input.projectKey === 'general'
-    ? { projectKey: 'general', projectName: 'General', canonicalPath: null }
-    : resolveProjectContext(input.workspacePath || input.canonicalPath || '');
+    const projectCtx = input.projectKey === 'general'
+      ? { projectKey: 'general', projectName: 'General', canonicalPath: null }
+      : resolveProjectContext(input.workspacePath || input.canonicalPath || '');
 
-  const suggested = suggestPromptMetadata(originalPrompt, { tasks: input.tasks });
-  const tasks = Array.isArray(input.tasks) ? input.tasks.map(sanitizeSavedTask) : [];
-  const selectedCapabilities = Array.isArray(input.selectedCapabilities)
-    ? input.selectedCapabilities.map(sanitizeSavedCapability)
-    : [];
+    const suggested = suggestPromptMetadata(originalPrompt, { tasks: input.tasks });
+    const tasks = Array.isArray(input.tasks) ? input.tasks.map(sanitizeSavedTask) : [];
+    const selectedCapabilities = Array.isArray(input.selectedCapabilities)
+      ? input.selectedCapabilities.map(sanitizeSavedCapability)
+      : [];
 
-  const existingIdx = input.id
-    ? store.entries.findIndex((e) => e.id === input.id)
-    : -1;
+    const existingIdx = input.id
+      ? store.entries.findIndex((e) => e.id === input.id)
+      : -1;
 
-  const entry = {
-    id: existingIdx >= 0 ? store.entries[existingIdx].id : `pr_${crypto.randomUUID().slice(0, 8)}`,
-    title: String(input.title || suggested.title).trim() || suggested.title,
-    projectKey: projectCtx.projectKey,
-    projectName: input.projectName ? String(input.projectName).trim() : projectCtx.projectName,
-    canonicalPath: projectCtx.canonicalPath,
-    category: String(input.category || suggested.category).trim() || 'General',
-    tags: Array.isArray(input.tags)
-      ? input.tags.map((t) => String(t).trim()).filter(Boolean)
-      : suggested.tags,
-    originalPrompt,
-    mode: tasks.length > 0 ? 'breakdown' : 'simple',
-    tasks,
-    selectedCapabilities,
-    finalEditedPrompt: String(input.finalEditedPrompt || '').trim(),
-    manuallyEdited: Boolean(input.manuallyEdited),
-    createdAt: existingIdx >= 0 ? store.entries[existingIdx].createdAt : now,
-    updatedAt: now,
-  };
+    const entry = {
+      id: existingIdx >= 0 ? store.entries[existingIdx].id : `pr_${crypto.randomUUID().slice(0, 8)}`,
+      title: String(input.title || suggested.title).trim() || suggested.title,
+      projectKey: projectCtx.projectKey,
+      projectName: input.projectName ? String(input.projectName).trim() : projectCtx.projectName,
+      canonicalPath: projectCtx.canonicalPath,
+      category: String(input.category || suggested.category).trim() || 'General',
+      tags: Array.isArray(input.tags)
+        ? input.tags.map((t) => String(t).trim()).filter(Boolean)
+        : suggested.tags,
+      originalPrompt,
+      mode: tasks.length > 0 ? 'breakdown' : 'simple',
+      tasks,
+      selectedCapabilities,
+      finalEditedPrompt: String(input.finalEditedPrompt || '').trim(),
+      manuallyEdited: Boolean(input.manuallyEdited),
+      createdAt: existingIdx >= 0 ? store.entries[existingIdx].createdAt : now,
+      updatedAt: now,
+    };
 
-  if (existingIdx >= 0) {
-    store.entries[existingIdx] = entry;
-  } else {
-    store.entries.unshift(entry);
-  }
+    if (existingIdx >= 0) {
+      store.entries[existingIdx] = entry;
+    } else {
+      store.entries.unshift(entry);
+    }
 
-  writeLibraryStore(store, libraryPath);
-  return { entry, library: listLibrary(libraryPath) };
+    writeLibraryStore(store, libraryPath);
+    return { entry, library: listLibrary(libraryPath) };
+  });
 }
 
 /**
  * Rename, edit, or move a saved prompt entry.
  */
 export function updatePromptEntry(id, patch = {}, libraryPath = getDefaultLibraryPath()) {
-  const store = readLibraryStore(libraryPath);
-  const idx = store.entries.findIndex((e) => e.id === id);
-  if (idx === -1) {
-    throw new Error(`Prompt entry not found: ${id}`);
-  }
+  return withLibraryLock(libraryPath, () => {
+    const store = readLibraryStore(libraryPath);
+    const idx = store.entries.findIndex((e) => e.id === id);
+    if (idx === -1) {
+      throw new Error(`Prompt entry not found: ${id}`);
+    }
 
-  const prev = store.entries[idx];
-  const next = { ...prev, updatedAt: new Date().toISOString() };
+    const prev = store.entries[idx];
+    const next = { ...prev, updatedAt: new Date().toISOString() };
 
-  if (patch.title !== undefined) next.title = String(patch.title).trim() || prev.title;
-  if (patch.category !== undefined) next.category = String(patch.category).trim() || 'General';
-  if (Array.isArray(patch.tags)) {
-    next.tags = patch.tags.map((t) => String(t).trim()).filter(Boolean);
-  }
-  if (patch.originalPrompt !== undefined) next.originalPrompt = String(patch.originalPrompt).trim();
-  if (patch.finalEditedPrompt !== undefined) next.finalEditedPrompt = String(patch.finalEditedPrompt).trim();
-  if (patch.manuallyEdited !== undefined) next.manuallyEdited = Boolean(patch.manuallyEdited);
-  if (Array.isArray(patch.tasks)) {
-    next.tasks = patch.tasks.map(sanitizeSavedTask);
-    next.mode = next.tasks.length > 0 ? 'breakdown' : 'simple';
-  }
-  if (Array.isArray(patch.selectedCapabilities)) {
-    next.selectedCapabilities = patch.selectedCapabilities.map(sanitizeSavedCapability);
-  }
+    if (patch.title !== undefined) next.title = String(patch.title).trim() || prev.title;
+    if (patch.category !== undefined) next.category = String(patch.category).trim() || 'General';
+    if (Array.isArray(patch.tags)) {
+      next.tags = patch.tags.map((t) => String(t).trim()).filter(Boolean);
+    }
+    if (patch.originalPrompt !== undefined) next.originalPrompt = String(patch.originalPrompt).trim();
+    if (patch.finalEditedPrompt !== undefined) next.finalEditedPrompt = String(patch.finalEditedPrompt).trim();
+    if (patch.manuallyEdited !== undefined) next.manuallyEdited = Boolean(patch.manuallyEdited);
+    if (Array.isArray(patch.tasks)) {
+      next.tasks = patch.tasks.map(sanitizeSavedTask);
+      next.mode = next.tasks.length > 0 ? 'breakdown' : 'simple';
+    }
+    if (Array.isArray(patch.selectedCapabilities)) {
+      next.selectedCapabilities = patch.selectedCapabilities.map(sanitizeSavedCapability);
+    }
 
-  // Move to another project if requested
-  if (patch.projectKey === 'general') {
-    next.projectKey = 'general';
-    next.projectName = 'General';
-    next.canonicalPath = null;
-  } else if (patch.workspacePath || patch.canonicalPath) {
-    const ctx = resolveProjectContext(patch.workspacePath || patch.canonicalPath);
-    next.projectKey = ctx.projectKey;
-    next.projectName = patch.projectName ? String(patch.projectName).trim() : ctx.projectName;
-    next.canonicalPath = ctx.canonicalPath;
-  } else if (patch.projectKey && patch.projectName) {
-    next.projectKey = String(patch.projectKey);
-    next.projectName = String(patch.projectName).trim();
-  }
+    // Move to another project if requested
+    if (patch.projectKey === 'general') {
+      next.projectKey = 'general';
+      next.projectName = 'General';
+      next.canonicalPath = null;
+    } else if (patch.workspacePath || patch.canonicalPath) {
+      const ctx = resolveProjectContext(patch.workspacePath || patch.canonicalPath);
+      next.projectKey = ctx.projectKey;
+      next.projectName = patch.projectName ? String(patch.projectName).trim() : ctx.projectName;
+      next.canonicalPath = ctx.canonicalPath;
+    } else if (patch.projectKey && patch.projectName) {
+      next.projectKey = String(patch.projectKey);
+      next.projectName = String(patch.projectName).trim();
+    }
 
-  store.entries[idx] = next;
-  writeLibraryStore(store, libraryPath);
-  return { entry: next, library: listLibrary(libraryPath) };
+    store.entries[idx] = next;
+    writeLibraryStore(store, libraryPath);
+    return { entry: next, library: listLibrary(libraryPath) };
+  });
 }
 
 /**
  * Duplicate a saved prompt entry with a new ID and fresh timestamps.
  */
 export function duplicatePromptEntry(id, overrides = {}, libraryPath = getDefaultLibraryPath()) {
-  const store = readLibraryStore(libraryPath);
-  const orig = store.entries.find((e) => e.id === id);
-  if (!orig) {
-    throw new Error(`Prompt entry not found: ${id}`);
-  }
-  const now = new Date().toISOString();
-  const copy = {
-    ...structuredClone(orig),
-    id: `pr_${crypto.randomUUID().slice(0, 8)}`,
-    title: String(overrides.title || `${orig.title} (Copy)`).trim(),
-    createdAt: now,
-    updatedAt: now,
-  };
-  store.entries.unshift(copy);
-  writeLibraryStore(store, libraryPath);
-  return { entry: copy, library: listLibrary(libraryPath) };
+  return withLibraryLock(libraryPath, () => {
+    const store = readLibraryStore(libraryPath);
+    const orig = store.entries.find((e) => e.id === id);
+    if (!orig) {
+      throw new Error(`Prompt entry not found: ${id}`);
+    }
+    const now = new Date().toISOString();
+    const copy = {
+      ...structuredClone(orig),
+      id: `pr_${crypto.randomUUID().slice(0, 8)}`,
+      title: String(overrides.title || `${orig.title} (Copy)`).trim(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.entries.unshift(copy);
+    writeLibraryStore(store, libraryPath);
+    return { entry: copy, library: listLibrary(libraryPath) };
+  });
 }
 
 /**
  * Delete a saved prompt entry by ID.
  */
 export function deletePromptEntry(id, libraryPath = getDefaultLibraryPath()) {
-  const store = readLibraryStore(libraryPath);
-  const before = store.entries.length;
-  store.entries = store.entries.filter((e) => e.id !== id);
-  if (store.entries.length === before) {
-    throw new Error(`Prompt entry not found: ${id}`);
-  }
-  writeLibraryStore(store, libraryPath);
-  return { deletedId: id, library: listLibrary(libraryPath) };
+  return withLibraryLock(libraryPath, () => {
+    const store = readLibraryStore(libraryPath);
+    const before = store.entries.length;
+    store.entries = store.entries.filter((e) => e.id !== id);
+    if (store.entries.length === before) {
+      throw new Error(`Prompt entry not found: ${id}`);
+    }
+    writeLibraryStore(store, libraryPath);
+    return { deletedId: id, library: listLibrary(libraryPath) };
+  });
 }
 
 /**
@@ -506,55 +563,57 @@ export function exportLibraryJson(libraryPath = getDefaultLibraryPath(), project
  * Import library JSON entries safely (merges by ID or creates new IDs, sanitizing all metadata).
  */
 export function importLibraryJson(jsonStringOrObj, libraryPath = getDefaultLibraryPath()) {
-  const parsed = typeof jsonStringOrObj === 'string'
-    ? JSON.parse(jsonStringOrObj)
-    : jsonStringOrObj;
-  const incoming = Array.isArray(parsed?.entries)
-    ? parsed.entries
-    : Array.isArray(parsed)
-      ? parsed
-      : [];
+  return withLibraryLock(libraryPath, () => {
+    const parsed = typeof jsonStringOrObj === 'string'
+      ? JSON.parse(jsonStringOrObj)
+      : jsonStringOrObj;
+    const incoming = Array.isArray(parsed?.entries)
+      ? parsed.entries
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
 
-  if (incoming.length === 0) {
-    throw new Error('No prompt entries found in imported JSON.');
-  }
+    if (incoming.length === 0) {
+      throw new Error('No prompt entries found in imported JSON.');
+    }
 
-  const store = readLibraryStore(libraryPath);
-  const byId = new Map(store.entries.map((e) => [e.id, e]));
-  let importedCount = 0;
+    const store = readLibraryStore(libraryPath);
+    const byId = new Map(store.entries.map((e) => [e.id, e]));
+    let importedCount = 0;
 
-  for (const raw of incoming) {
-    const originalPrompt = String(raw?.originalPrompt || '').trim();
-    if (!originalPrompt) continue;
-    const now = new Date().toISOString();
-    const id = raw.id && !byId.has(raw.id)
-      ? String(raw.id)
-      : `pr_${crypto.randomUUID().slice(0, 8)}`;
+    for (const raw of incoming) {
+      const originalPrompt = String(raw?.originalPrompt || '').trim();
+      if (!originalPrompt) continue;
+      const now = new Date().toISOString();
+      const id = raw.id && !byId.has(raw.id)
+        ? String(raw.id)
+        : `pr_${crypto.randomUUID().slice(0, 8)}`;
 
-    const sanitized = {
-      id,
-      title: String(raw.title || suggestPromptMetadata(originalPrompt).title).trim(),
-      projectKey: String(raw.projectKey || 'general'),
-      projectName: String(raw.projectName || 'General').trim(),
-      canonicalPath: raw.canonicalPath ? String(raw.canonicalPath) : null,
-      category: String(raw.category || 'General').trim(),
-      tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t).trim()).filter(Boolean) : [],
-      originalPrompt,
-      mode: Array.isArray(raw.tasks) && raw.tasks.length > 0 ? 'breakdown' : 'simple',
-      tasks: Array.isArray(raw.tasks) ? raw.tasks.map(sanitizeSavedTask) : [],
-      selectedCapabilities: Array.isArray(raw.selectedCapabilities)
-        ? raw.selectedCapabilities.map(sanitizeSavedCapability)
-        : [],
-      finalEditedPrompt: String(raw.finalEditedPrompt || '').trim(),
-      manuallyEdited: Boolean(raw.manuallyEdited),
-      createdAt: raw.createdAt || now,
-      updatedAt: now,
-    };
-    store.entries.unshift(sanitized);
-    byId.set(id, sanitized);
-    importedCount++;
-  }
+      const sanitized = {
+        id,
+        title: String(raw.title || suggestPromptMetadata(originalPrompt).title).trim(),
+        projectKey: String(raw.projectKey || 'general'),
+        projectName: String(raw.projectName || 'General').trim(),
+        canonicalPath: raw.canonicalPath ? String(raw.canonicalPath) : null,
+        category: String(raw.category || 'General').trim(),
+        tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+        originalPrompt,
+        mode: Array.isArray(raw.tasks) && raw.tasks.length > 0 ? 'breakdown' : 'simple',
+        tasks: Array.isArray(raw.tasks) ? raw.tasks.map(sanitizeSavedTask) : [],
+        selectedCapabilities: Array.isArray(raw.selectedCapabilities)
+          ? raw.selectedCapabilities.map(sanitizeSavedCapability)
+          : [],
+        finalEditedPrompt: String(raw.finalEditedPrompt || '').trim(),
+        manuallyEdited: Boolean(raw.manuallyEdited),
+        createdAt: raw.createdAt || now,
+        updatedAt: now,
+      };
+      store.entries.unshift(sanitized);
+      byId.set(id, sanitized);
+      importedCount++;
+    }
 
-  writeLibraryStore(store, libraryPath);
-  return { importedCount, library: listLibrary(libraryPath) };
+    writeLibraryStore(store, libraryPath);
+    return { importedCount, library: listLibrary(libraryPath) };
+  });
 }

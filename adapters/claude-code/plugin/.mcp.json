@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "eispatch": {
+      "command": "node",
+      "args": ["../mcp-server.mjs"]
+    }
+  }
+}

@@ -42,42 +42,69 @@
 
 ## Verified Host Compatibility
 
-| Host | Status | Integration Mechanism |
-| :--- | :--- | :--- |
-| **Google Antigravity** | **Verified (v1.0.0)** | Workspace/Global Plugin + SEP-1865 MCP App (`aux_pane` & inline) + `PreInvocation` hook + `app.sendMessage()` same-session dispatch |
+| Host | Status | Integration Mechanism | Dispatch & Limitations |
+| :--- | :--- | :--- | :--- |
+| **Google Antigravity** | **Verified (v1.0.0+)** | Workspace/Global Plugin + SEP-1865 MCP App (`aux_pane` & inline) + `PreInvocation` hook | Native `app.sendMessage()` same-session dispatch |
+| **OpenAI Codex** | **Verified (v1.1.0)** | Plugin (`plugin.json`), `SKILL.md`, `UserPromptSubmit` hook, MCP stdio server + Local Composer | Opens Local Composer (`http://127.0.0.1:<port>`); explicit copy-and-submit fallback (`clipboard-fallback`) when no active session injection API is available |
+| **OpenCode** | **Verified (v1.1.0)** | `@opencode-ai/plugin` (`chat.message` + `experimental.chat.system.transform`), `SKILL.md`, Local Composer | Same-session `client.session.prompt()` / HTTP `/session/:id/message` dispatch when connected, with explicit `clipboard-fallback` otherwise |
+| **Claude Code** | **Verified (v1.1.0)** | Plugin (`.claude-plugin/plugin.json`), `SKILL.md`, `UserPromptSubmit` hook, MCP stdio server + Local Composer | Opens Local Composer (`http://127.0.0.1:<port>`); explicit `clipboard-fallback` (copy-and-submit) when no active session handle is exposed |
 
-> **Note:** The shared composer core (`core/` and `ui/composer.html`) is designed to be host-independent, but **only Google Antigravity** is currently implemented and verified in v1.0.0.
+> **Shared Prompt Library:** All four hosts read and write the same local `~/.eispatch/library.json` store with advisory file locking (`library.json.lock`) and live capability revalidation when switching hosts.
 
 ---
 
 ## Requirements
 
 - **Node.js `>= 20.0.0`**
-- **Google Antigravity** (for native in-session MCP App composition and dispatch)
+- One or more supported hosts: **Google Antigravity**, **OpenAI Codex**, **OpenCode**, or **Claude Code**
 
 ---
 
-## Installation (Google Antigravity)
+## Installation
 
-### Option A: Portable Global Installation (Recommended — Works in Any Workspace)
+### Google Antigravity
+
+#### Option A: Portable Global Installation (Recommended — Works in Any Workspace)
 
 Run the included zero-dependency installer from the cloned `EISPATCH` directory. It writes `~/.gemini/config/plugins/eispatch/` with verified resolved paths to your local `mcp-server.mjs` and `pre-invocation.mjs` without touching any other plugins or settings:
 
 ```bash
 node scripts/install-antigravity.mjs
-```
-
-Verify the installed paths at any time:
-
-```bash
 node scripts/install-antigravity.mjs --check
 ```
 
-### Option B: Workspace-Isolated Installation (Zero Global Config Changes)
+#### Option B: Workspace-Isolated Installation (Zero Global Config Changes)
 
 1. Clone or copy this repository into your desired folder (for example, `C:\EISPATCH` or `~/EISPATCH`).
 2. Open that folder as your workspace in **Antigravity**.
 3. Antigravity automatically discovers `.agents/plugins/eispatch/` on the next turn without modifying `~/.gemini/config/`.
+
+### OpenAI Codex
+
+Installs into `~/.codex/` (registers `mcp_servers.eispatch` in `config.toml`, `UserPromptSubmit` hook, and `~/.agents/skills/eispatch/`):
+
+```bash
+node scripts/install-codex.mjs
+node scripts/install-codex.mjs --check
+```
+
+### OpenCode
+
+Installs into `~/.config/opencode/` (registers `plugins/eispatch.mjs` and `skills/eispatch/SKILL.md` without overwriting existing config keys):
+
+```bash
+node scripts/install-opencode.mjs
+node scripts/install-opencode.mjs --check
+```
+
+### Claude Code
+
+Installs into `~/.claude/` and `~/.claude.json` (registers `eispatch` MCP server, `UserPromptSubmit` hook in `settings.json`, and `skills/eispatch/SKILL.md`):
+
+```bash
+node scripts/install-claude-code.mjs
+node scripts/install-claude-code.mjs --check
+```
 
 > **Note on Capability Controls:** Unless you configure an active host-level `PreToolUse` / `BeforeToolSelection` enforcement hook, all selected capabilities—including MCP servers—are labeled honestly as **advisory guidance** in the graph and compiled prompt. Discovery never exposes raw MCP connection URLs, tokens, or credentials.
 
@@ -132,11 +159,12 @@ node demo/verify-e2e.mjs
 
 ## Removal / Uninstallation
 
-- **Global installation:** Run the uninstaller (removes only `~/.gemini/config/plugins/eispatch/` and preserves all other plugins and settings):
-  ```bash
-  node scripts/install-antigravity.mjs --uninstall
-  ```
-- **Workspace installation:** Delete `.agents/plugins/eispatch/` (or close/remove the cloned folder). No global Antigravity settings were modified.
+- **Google Antigravity (Global):** `node scripts/install-antigravity.mjs --uninstall` (or delete `.agents/plugins/eispatch/` for workspace installs).
+- **OpenAI Codex:** `node scripts/install-codex.mjs --uninstall`
+- **OpenCode:** `node scripts/install-opencode.mjs --uninstall`
+- **Claude Code:** `node scripts/install-claude-code.mjs --uninstall`
+
+Each uninstaller removes only EISPATCH-owned entries and preserves all existing user settings, plugins, and hooks.
 
 ---
 
@@ -145,12 +173,16 @@ node demo/verify-e2e.mjs
 ```text
 EISPATCH/
 ├── .agents/plugins/eispatch/    # Portable Antigravity workspace plugin bundle
-├── adapters/antigravity/        # Antigravity discovery adapter, MCP Apps server, PreInvocation hook
+├── adapters/
+│   ├── antigravity/             # Antigravity discovery, SEP-1865 MCP Apps server, PreInvocation hook
+│   ├── claude-code/             # Claude Code discovery, UserPromptSubmit hook, MCP server, plugin
+│   ├── codex/                   # Codex discovery, UserPromptSubmit hook, MCP server, plugin
+│   └── opencode/                # OpenCode discovery, @opencode-ai/plugin hook, skill
 ├── assets/eispatch-logo.svg     # Static monochromatic Forward E logo
-├── core/                        # Host-independent schema, discovery, recommender, graph, compiler
+├── core/                        # Host-independent schema, discovery, recommender, graph, compiler, library, local composer
 ├── demo/                        # E2E verification suite & local HTTP preview server
-├── scripts/install-antigravity.mjs # Portable global Antigravity plugin installer / uninstaller
-├── ui/composer.html             # Self-contained interactive prompt canvas (SEP-1865 + preview)
+├── scripts/                     # Portable install / --check / --uninstall scripts per host
+├── ui/composer.html             # Self-contained interactive prompt canvas (SEP-1865 + local composer + preview)
 ├── CHANGELOG.md
 ├── LICENSE
 ├── README.md

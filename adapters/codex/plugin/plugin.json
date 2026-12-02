@@ -1,0 +1,11 @@
+{
+  "name": "eispatch",
+  "version": "1.1.0",
+  "description": "EISPATCH Visual Prompt Composer for OpenAI Codex CLI.",
+  "extensions": {
+    "com.openai": {
+      "skills": "./skills",
+      "mcp": "./.mcp.json"
+    }
+  }
+}

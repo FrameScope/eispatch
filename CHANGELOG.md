@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Collapsible **Prompt Library** dock (closed by default) with search, **Save Prompt**, **Save Changes**, **Save as New**, **Load** (restores full graph & manual prompt edits while resetting approval to `Draft`), **Rename**, **Move**, **Duplicate**, **Delete**, and **JSON Import/Export**.
   - Live capability availability validation (`validateEntryCapabilities`) on prompt restoration.
 - **One-Click Workspace Clear (`ui/composer.html`):** Added **Clear** button to reset the prompt, task breakdown, graph nodes, and approval state.
+- **Multi-Host Integration (`adapters/codex/`, `adapters/opencode/`, `adapters/claude-code/`, `core/local-composer.mjs`, `scripts/install-*.mjs`):**
+  - **OpenAI Codex:** Added discovery adapter (`config.toml`, `.agents/skills`, `.codex/skills`, `plugin.json`), `UserPromptSubmit` hook, MCP stdio server, plugin bundle, and `scripts/install-codex.mjs`.
+  - **OpenCode:** Added discovery adapter (live server + `opencode.json`, `.opencode/`), `@opencode-ai/plugin` hook (`chat.message` + `client.session.prompt()` / HTTP dispatch), `SKILL.md`, and `scripts/install-opencode.mjs`.
+  - **Claude Code:** Added discovery adapter (`.claude.json`, `.mcp.json`, `skills/`, `agents/`, `plugins/`), `UserPromptSubmit` hook, MCP stdio server, `.claude-plugin` bundle, and `scripts/install-claude-code.mjs`.
+  - **Shared Local Composer & Concurrent Library Locking:** Added `core/local-composer.mjs` with explicit `clipboard-fallback` when a host lacks native UI rendering or active session injection, plus advisory lockfile protection (`withLibraryLock`) in `core/library.mjs`.
 
 ## [1.0.0] — 2026-12-01
 
