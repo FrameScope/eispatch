@@ -16,6 +16,10 @@
   Discover installed MCPs, skills, plugins, and subagents · Compose an editable capability graph · Approve and dispatch into your active session
 </p>
 
+<p align="center">
+  <a href="https://eispatch.framewire.io"><strong>Official Documentation</strong></a> · <a href="https://eispatch.framewire.io/quickstart">Quickstart</a> · <a href="https://framewire.io">By FrameWire.io</a>
+</p>
+
 ---
 
 ## Overview
