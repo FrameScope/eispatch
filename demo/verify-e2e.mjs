@@ -879,6 +879,368 @@ async function verifyMultiHostAdapters() {
   }
 }
 
+async function verifyMcpToolAnnotationsAndBehavior() {
+  console.log('\n=== [STEP 10] MCP Tool Annotations & Behavioral Regression Verification ===');
+
+  const ANNOTATION_KEYS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'];
+
+  const EXPECTED_ANNOTATIONS = {
+    'adapters/antigravity/mcp-server.mjs': {
+      dispatch_compose: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_discover: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_breakdown: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_compile: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_library_list: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_library_save: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      dispatch_library_update: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      dispatch_library_delete: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      dispatch_library_validate: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_library_export: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      dispatch_library_import: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    'adapters/codex/mcp-server.mjs': {
+      dispatch_compose: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    'adapters/claude-code/mcp-server.mjs': {
+      dispatch_compose: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+  };
+
+  function spawnMcpClient(serverRel, env) {
+    const child = spawn(process.execPath, [path.join(ROOT, serverRel)], {
+      cwd: ROOT,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const rl = readline.createInterface({ input: child.stdout });
+    const pending = new Map();
+    let nextId = 1;
+
+    rl.on('line', (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const msg = JSON.parse(trimmed);
+      if (msg.id !== undefined && msg.id !== null && pending.has(msg.id)) {
+        pending.get(msg.id)(msg);
+        pending.delete(msg.id);
+      }
+    });
+
+    const callRpcRaw = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => reject(new Error(`RPC timeout for ${serverRel} ${method}`)), 5000);
+        pending.set(id, (msg) => {
+          clearTimeout(timer);
+          resolve(msg);
+        });
+        child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      });
+
+    const callRpc = async (method, params = {}) => {
+      const msg = await callRpcRaw(method, params);
+      if (msg.error) {
+        throw new Error(`${serverRel} ${method}: ${msg.error.message}`);
+      }
+      return msg.result;
+    };
+
+    const close = () => {
+      child.kill();
+      rl.close();
+    };
+
+    return { callRpc, callRpcRaw, close };
+  }
+
+  function assertServerToolAnnotations(serverRel, tools) {
+    const expectedMap = EXPECTED_ANNOTATIONS[serverRel];
+    const declaredNames = tools.map((t) => t.name).sort();
+    const expectedNames = Object.keys(expectedMap).sort();
+    assert.deepEqual(
+      declaredNames,
+      expectedNames,
+      `${serverRel}: declared tool set must exactly match audited expectation`
+    );
+
+    for (const tool of tools) {
+      assert.ok(
+        tool.annotations && typeof tool.annotations === 'object',
+        `${serverRel} -> ${tool.name} must declare an annotations object`
+      );
+      const expected = expectedMap[tool.name];
+      for (const key of ANNOTATION_KEYS) {
+        assert.equal(
+          typeof tool.annotations[key],
+          'boolean',
+          `${serverRel} -> ${tool.name}.annotations.${key} must be a boolean`
+        );
+        assert.equal(
+          tool.annotations[key],
+          expected[key],
+          `${serverRel} -> ${tool.name}.annotations.${key} mismatch`
+        );
+      }
+    }
+  }
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eispatch-annotations-'));
+  const tmpHome = path.join(tmpRoot, 'home');
+  const tmpWs = path.join(tmpRoot, 'workspace');
+  const sentinelFile = path.join(tmpWs, 'sentinel.txt');
+  fs.mkdirSync(tmpHome, { recursive: true });
+  fs.mkdirSync(tmpWs, { recursive: true });
+  fs.writeFileSync(sentinelFile, 'unchanged-workspace-content\n', 'utf8');
+
+  const isolatedEnv = {
+    ...process.env,
+    HOME: tmpHome,
+    USERPROFILE: tmpHome,
+  };
+  const isolatedLibPath = path.join(tmpHome, '.eispatch', 'library.json');
+
+  try {
+    // 1. Antigravity MCP server: schema annotation check + per-tool behavioral verification
+    const ag = spawnMcpClient('adapters/antigravity/mcp-server.mjs', isolatedEnv);
+    try {
+      await ag.callRpc('initialize', { protocolVersion: '2025-03-26' });
+      const { tools } = await ag.callRpc('tools/list');
+      assertServerToolAnnotations('adapters/antigravity/mcp-server.mjs', tools);
+
+      // 1a. Verify read-only tools create zero files/state on disk and are repeatable
+      const c1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_compose',
+        arguments: { prompt: ENGLISH_PROMPT, workspacePath: tmpWs },
+      });
+      const c2 = await ag.callRpc('tools/call', {
+        name: 'dispatch_compose',
+        arguments: { prompt: ENGLISH_PROMPT, workspacePath: tmpWs },
+      });
+      assert.equal(c1.structuredContent.prompt, c2.structuredContent.prompt);
+
+      const d1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_discover',
+        arguments: { prompt: ENGLISH_PROMPT, workspacePath: tmpWs },
+      });
+      assert.equal(d1.structuredContent.host, 'antigravity');
+
+      const b1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_breakdown',
+        arguments: { prompt: 'Build UI and add tests.', workspacePath: tmpWs },
+      });
+      assert.ok(b1.structuredContent.tasks.length >= 2);
+
+      const comp1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_compile',
+        arguments: { prompt: ENGLISH_PROMPT, selectedNodes: [] },
+      });
+      const comp2 = await ag.callRpc('tools/call', {
+        name: 'dispatch_compile',
+        arguments: { prompt: ENGLISH_PROMPT, selectedNodes: [] },
+      });
+      assert.equal(comp1.structuredContent.compiledPrompt, comp2.structuredContent.compiledPrompt);
+
+      const listEmpty = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_list',
+        arguments: { workspacePath: tmpWs },
+      });
+      assert.equal(listEmpty.structuredContent.totalCount, 0);
+      assert.equal(listEmpty.structuredContent.libraryPath, isolatedLibPath, 'Isolated HOME/USERPROFILE must redirect library path');
+
+      const expEmpty = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_export',
+        arguments: {},
+      });
+      assert.equal(JSON.parse(expEmpty.structuredContent.json).entries.length, 0);
+      assert.equal(
+        fs.existsSync(path.join(tmpHome, '.eispatch')),
+        false,
+        'Read-only Antigravity tools must not create ~/.eispatch directory or library file'
+      );
+
+      // 1b. dispatch_library_save: mutating, non-idempotent without id, destructive (overwrites) with existing id
+      const savePayload = {
+        workspacePath: tmpWs,
+        originalPrompt: 'Build a clean calculator UI.',
+        title: 'Initial Title',
+      };
+      const save1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_save',
+        arguments: { entry: savePayload },
+      });
+      assert.equal(fs.existsSync(isolatedLibPath), true, 'dispatch_library_save must persist to disk (readOnlyHint=false)');
+      const save2 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_save',
+        arguments: { entry: savePayload },
+      });
+      assert.notEqual(
+        save1.structuredContent.entry.id,
+        save2.structuredContent.entry.id,
+        'dispatch_library_save without id must allocate a fresh id on repeat call (idempotentHint=false)'
+      );
+      assert.equal(save2.structuredContent.library.totalCount, 2);
+
+      const savedId = save1.structuredContent.entry.id;
+      const saveOverwrite = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_save',
+        arguments: {
+          entry: {
+            id: savedId,
+            workspacePath: tmpWs,
+            originalPrompt: 'Overwritten prompt text.',
+            title: 'Overwritten Title',
+          },
+        },
+      });
+      assert.equal(saveOverwrite.structuredContent.entry.id, savedId);
+      assert.equal(saveOverwrite.structuredContent.entry.title, 'Overwritten Title');
+      assert.equal(
+        saveOverwrite.structuredContent.library.totalCount,
+        2,
+        'dispatch_library_save with existing id overwrites existing entry in place (destructiveHint=true)'
+      );
+
+      // 1c. dispatch_library_validate: read-only check against saved entry
+      const rawBeforeValidate = fs.readFileSync(isolatedLibPath, 'utf8');
+      const valRes = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_validate',
+        arguments: { id: savedId, workspacePath: tmpWs },
+      });
+      assert.equal(valRes.structuredContent.valid, true);
+      assert.equal(
+        fs.readFileSync(isolatedLibPath, 'utf8'),
+        rawBeforeValidate,
+        'dispatch_library_validate must not modify library.json (readOnlyHint=true)'
+      );
+
+      // 1d. dispatch_library_update: mutating, overwrites fields in place, non-idempotent on duplicate
+      const updRes = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_update',
+        arguments: { id: savedId, patch: { title: 'Updated In Place', originalPrompt: 'Mutated prompt.' } },
+      });
+      assert.equal(updRes.structuredContent.entry.title, 'Updated In Place');
+      assert.equal(updRes.structuredContent.entry.originalPrompt, 'Mutated prompt.');
+
+      const dup1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_update',
+        arguments: { action: 'duplicate', id: savedId },
+      });
+      const dup2 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_update',
+        arguments: { action: 'duplicate', id: savedId },
+      });
+      assert.notEqual(
+        dup1.structuredContent.entry.id,
+        dup2.structuredContent.entry.id,
+        'dispatch_library_update duplicate must allocate new entry each call (idempotentHint=false)'
+      );
+      assert.equal(dup2.structuredContent.library.totalCount, 4);
+
+      // 1e. dispatch_library_delete: destructive delete + idempotent on repeated delete of same id
+      const del1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_delete',
+        arguments: { id: dup1.structuredContent.entry.id },
+      });
+      assert.equal(del1.structuredContent.deletedId, dup1.structuredContent.entry.id);
+      assert.equal(del1.structuredContent.library.totalCount, 3);
+      const rawAfterDelete = fs.readFileSync(isolatedLibPath, 'utf8');
+
+      const del2Raw = await ag.callRpcRaw('tools/call', {
+        name: 'dispatch_library_delete',
+        arguments: { id: dup1.structuredContent.entry.id },
+      });
+      assert.ok(del2Raw.error, 'Repeating dispatch_library_delete on deleted id returns an error');
+      assert.equal(
+        fs.readFileSync(isolatedLibPath, 'utf8'),
+        rawAfterDelete,
+        'Repeating dispatch_library_delete must cause zero additional store mutation (idempotentHint=true)'
+      );
+
+      // 1f. dispatch_library_import: strictly additive (destructiveHint=false) & non-idempotent (idempotentHint=false)
+      const exported = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_export',
+        arguments: {},
+      });
+      const singleExportJson = JSON.stringify({
+        entries: [JSON.parse(exported.structuredContent.json).entries.find((e) => e.id === savedId)],
+      });
+      const imp1 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_import',
+        arguments: { json: singleExportJson },
+      });
+      assert.equal(imp1.structuredContent.importedCount, 1);
+      assert.equal(imp1.structuredContent.library.totalCount, 4);
+      const preservedOriginal = imp1.structuredContent.library.entries.find((e) => e.id === savedId);
+      assert.equal(
+        preservedOriginal.title,
+        'Updated In Place',
+        'dispatch_library_import must preserve existing colliding entry untouched (destructiveHint=false)'
+      );
+
+      const imp2 = await ag.callRpc('tools/call', {
+        name: 'dispatch_library_import',
+        arguments: { json: singleExportJson },
+      });
+      assert.equal(imp2.structuredContent.importedCount, 1);
+      assert.equal(
+        imp2.structuredContent.library.totalCount,
+        5,
+        'Repeating dispatch_library_import appends another copy with fresh id (idempotentHint=false)'
+      );
+      console.log('PASS: Antigravity MCP server — all 11 tools verified for exact annotations & runtime behavior');
+    } finally {
+      ag.close();
+    }
+
+    // 2. Codex & Claude Code MCP servers: schema annotation check + local-server lifecycle behavioral verification
+    for (const serverRel of ['adapters/codex/mcp-server.mjs', 'adapters/claude-code/mcp-server.mjs']) {
+      const client = spawnMcpClient(serverRel, isolatedEnv);
+      try {
+        await client.callRpc('initialize', { protocolVersion: '2025-03-26' });
+        const { tools } = await client.callRpc('tools/list');
+        assertServerToolAnnotations(serverRel, tools);
+
+        const call1 = await client.callRpc('tools/call', {
+          name: 'dispatch_compose',
+          arguments: { prompt: 'Verify local composer annotations', workspacePath: tmpWs },
+        });
+        const url1 = call1.structuredContent?.composerUrl;
+        assert.ok(url1?.startsWith('http://127.0.0.1:'), `${serverRel} must bind loopback-only URL (openWorldHint=false)`);
+        const r1 = await fetch(url1);
+        assert.equal(r1.status, 200, `${serverRel} call 1 must start a live local HTTP server (readOnlyHint=false)`);
+
+        const call2 = await client.callRpc('tools/call', {
+          name: 'dispatch_compose',
+          arguments: { prompt: 'Verify local composer annotations', workspacePath: tmpWs },
+        });
+        const url2 = call2.structuredContent?.composerUrl;
+        assert.ok(url2?.startsWith('http://127.0.0.1:'), `${serverRel} call 2 must bind loopback-only URL`);
+        assert.notEqual(url1, url2, `${serverRel} repeated calls must bind a new ephemeral port (idempotentHint=false)`);
+        const r2 = await fetch(url2);
+        assert.equal(r2.status, 200, `${serverRel} call 2 server must be live`);
+
+        let url1Closed = false;
+        try {
+          await fetch(url1);
+        } catch {
+          url1Closed = true;
+        }
+        assert.equal(url1Closed, true, `${serverRel} call 2 must close prior server instance (idempotentHint=false)`);
+        assert.equal(
+          fs.readFileSync(sentinelFile, 'utf8'),
+          'unchanged-workspace-content\n',
+          `${serverRel} dispatch_compose must not modify workspace files (destructiveHint=false)`
+        );
+        console.log(`PASS: ${serverRel} — dispatch_compose verified for exact annotations & runtime behavior`);
+      } finally {
+        client.close();
+      }
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   verifyPreInvocationHook();
   verifyCompilerManualOverride();
@@ -886,6 +1248,7 @@ async function main() {
   await verifyProjectAwarePromptLibrary();
   await verifyMcpServerFlow();
   await verifyMultiHostAdapters();
+  await verifyMcpToolAnnotationsAndBehavior();
   console.log('\nALL EISPATCH V1.1 MULTI-HOST CHECKS PASSED.');
   process.exit(0);
 }

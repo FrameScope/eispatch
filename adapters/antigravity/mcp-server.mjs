@@ -72,6 +72,12 @@ const TOOLS = [
       },
       required: [],
     },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     _meta: {
       ui: {
         resourceUri: APP_URI,
@@ -95,6 +101,12 @@ const TOOLS = [
       },
       required: [],
     },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     _meta: {
       ui: {
         visibility: ['app'],
@@ -113,6 +125,12 @@ const TOOLS = [
         tasks: { type: 'array', items: { type: 'object' } },
       },
       required: ['prompt'],
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     _meta: {
       ui: {
@@ -135,6 +153,12 @@ const TOOLS = [
       },
       required: ['prompt'],
     },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     _meta: {
       ui: {
         visibility: ['app'],
@@ -151,6 +175,12 @@ const TOOLS = [
         workspacePath: { type: 'string' },
       },
     },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     _meta: { ui: { visibility: ['app'] } },
   },
   {
@@ -163,6 +193,12 @@ const TOOLS = [
         entry: { type: 'object' },
       },
       required: ['entry'],
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -179,6 +215,12 @@ const TOOLS = [
       },
       required: ['id'],
     },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     _meta: { ui: { visibility: ['app'] } },
   },
   {
@@ -191,6 +233,12 @@ const TOOLS = [
         id: { type: 'string' },
       },
       required: ['id'],
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -206,6 +254,12 @@ const TOOLS = [
       },
       required: ['id'],
     },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     _meta: { ui: { visibility: ['app'] } },
   },
   {
@@ -217,6 +271,12 @@ const TOOLS = [
       properties: {
         projectKey: { type: 'string' },
       },
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -230,6 +290,12 @@ const TOOLS = [
         json: { type: 'string' },
       },
       required: ['json'],
+    },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
     },
     _meta: { ui: { visibility: ['app'] } },
   },

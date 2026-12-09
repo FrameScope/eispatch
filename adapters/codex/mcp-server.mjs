@@ -63,6 +63,12 @@ const TOOLS = [
       },
       required: [],
     },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
   },
 ];
 
