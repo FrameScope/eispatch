@@ -20,6 +20,8 @@
   <a href="https://eispatch.framewire.io"><strong>Official Documentation</strong></a> · <a href="https://eispatch.framewire.io/quickstart">Quickstart</a> · <a href="https://framewire.io">By FrameWire.io</a>
 </p>
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/framescope-eispatch-ptn73c?v=02622b3f648a4ca48668de32ee4c0549)](https://m8ven.ai/mcp/framescope-eispatch-ptn73c?s=readme)
+
 ---
 
 ## Overview
